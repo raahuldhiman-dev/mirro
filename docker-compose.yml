@@ -1,0 +1,11 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mirro
+      POSTGRES_PASSWORD: mirro
+      POSTGRES_DB: mirro
+    ports: ['5440:5432']
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes:
+  pgdata:
