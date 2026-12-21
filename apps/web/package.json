@@ -5,5 +5,5 @@
   "type": "module",
   "scripts": { "dev": "vite --port 5173", "build": "vite build" },
   "dependencies": { "y-websocket": "^2.0.4", "yjs": "^13.6.18" },
-  "devDependencies": { "vite": "^5.4.0" }
+  "devDependencies": { "vite": "^8.4.5" }
 }
