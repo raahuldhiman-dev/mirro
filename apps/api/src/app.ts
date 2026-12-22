@@ -1,5 +1,5 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   ROLES,
@@ -22,12 +22,16 @@ export interface AppOptions {
   syncUrl: string;
   allowedOrigins: string[];
   evalEnabled: boolean;
+  /** Set the Secure flag + SameSite=None (production, cross-site web origin). */
+  secureCookies?: boolean;
   /** Test hook: override fetch used to reach the sync service. */
   fetchImpl?: typeof fetch;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACCESS_TTL = 60 * 60; // 1 h for now; refresh tokens (15 min access) are not built yet
+const ACCESS_TTL = 15 * 60; // short; the httpOnly refresh cookie renews it
+const REFRESH_TTL = 30 * 24 * 60 * 60;
+const COOKIE = 'mirro_rt';
 const EVAL_TTL = 24 * 60 * 60;
 const WS_TICKET_TTL = 60;
 
@@ -56,9 +60,12 @@ export function buildApp(opts: AppOptions) {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'no-referrer');
     reply.header('cache-control', 'no-store');
+    reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
+    if (opts.secureCookies) reply.header('strict-transport-security', 'max-age=31536000');
     const origin = req.headers.origin;
     if (origin && opts.allowedOrigins.includes(origin)) {
       reply.header('access-control-allow-origin', origin);
+      reply.header('access-control-allow-credentials', 'true');
       reply.header('vary', 'origin');
     }
     if (req.method === 'OPTIONS') {
@@ -143,6 +150,22 @@ export function buildApp(opts: AppOptions) {
   const issueAccess = (userId: string) =>
     signJwt({ typ: 'access', sub: userId }, opts.jwtSecret, ACCESS_TTL);
 
+  // Refresh tokens: random, only their SHA-256 is stored, rotated on every use.
+  const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+  const cookieAttrs = (maxAge: number) =>
+    `Path=/api/auth; HttpOnly; Max-Age=${maxAge}; ` +
+    (opts.secureCookies ? 'Secure; SameSite=None' : 'SameSite=Lax');
+  async function startSession(userId: string, reply: FastifyReply) {
+    const raw = randomBytes(32).toString('base64url');
+    await repo.saveRefresh(userId, sha(raw), new Date(Date.now() + REFRESH_TTL * 1000));
+    reply.header('set-cookie', `${COOKIE}=${raw}; ${cookieAttrs(REFRESH_TTL)}`);
+  }
+  const readRefresh = (req: FastifyRequest) =>
+    /(?:^|;\s*)mirro_rt=([A-Za-z0-9_-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? null;
+  /** Cookie-authenticated endpoints must come from our own web origin (CSRF guard). */
+  const originOk = (req: FastifyRequest) =>
+    !req.headers.origin || opts.allowedOrigins.includes(req.headers.origin);
+
   // --- health ---
   app.get('/healthz', async () => ({ ok: true, service: 'api' }));
 
@@ -179,6 +202,7 @@ export function buildApp(opts: AppOptions) {
     );
     if (!user) return reply.code(409).send({ error: 'email already registered' });
     await repo.audit(user.id, 'auth.register');
+    await startSession(user.id, reply);
     return reply.code(201).send({
       access_token: issueAccess(user.id),
       user: { id: user.id, email: user.email, name: user.name },
@@ -197,10 +221,32 @@ export function buildApp(opts: AppOptions) {
     const ok = await verifyPassword(p.data.password, user?.passwordHash ?? (await dummyHash));
     if (!user || !ok) return reply.code(401).send({ error: 'invalid credentials' });
     await repo.audit(user.id, 'auth.login');
+    await startSession(user.id, reply);
     return {
       access_token: issueAccess(user.id),
       user: { id: user.id, email: user.email, name: user.name },
     };
+  });
+
+  app.post('/api/auth/refresh', async (req, reply) => {
+    if (!originOk(req)) return reply.code(403).send({ error: 'forbidden origin' });
+    const raw = readRefresh(req);
+    const used = raw ? await repo.consumeRefresh(sha(raw)) : null;
+    if (!used || used.reused) {
+      if (used?.reused) await repo.audit(used.userId, 'auth.refresh_reuse');
+      reply.header('set-cookie', `${COOKIE}=; ${cookieAttrs(0)}`);
+      return reply.code(401).send({ error: 'unauthorized' });
+    }
+    await startSession(used.userId, reply); // rotate
+    return { access_token: issueAccess(used.userId) };
+  });
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    if (!originOk(req)) return reply.code(403).send({ error: 'forbidden origin' });
+    const raw = readRefresh(req);
+    if (raw) await repo.revokeRefresh(sha(raw));
+    reply.header('set-cookie', `${COOKIE}=; ${cookieAttrs(0)}`);
+    return { ok: true };
   });
 
   // --- workspaces & boards ---

@@ -454,3 +454,55 @@ describe('users, workspaces, boards', () => {
     ).toBe(403);
   });
 });
+
+describe('refresh tokens', () => {
+  const email = `rt${RUN}@example.com`;
+  const origin = 'http://app.test';
+  const post = (path: string, cookie?: string, o: string | undefined = origin, body?: unknown) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: {
+        ...(cookie ? { cookie } : {}),
+        ...(o ? { origin: o } : {}),
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  const cookieOf = (r: Response) =>
+    /mirro_rt=([^;]*)/.exec(r.headers.get('set-cookie') ?? '')?.[1] ?? '';
+
+  it('rotates, detects reuse, logs out, and checks origin', async () => {
+    const reg = await post('/api/auth/register', undefined, undefined, {
+      email,
+      password: 'a long enough pass',
+      name: 'RT',
+    });
+    expect(reg.headers.get('set-cookie')).toMatch(/HttpOnly/);
+    const c1 = cookieOf(reg);
+    expect(c1).not.toBe('');
+
+    expect((await post('/api/auth/refresh', `mirro_rt=${c1}`, 'http://evil.test')).status).toBe(
+      403,
+    );
+    expect((await post('/api/auth/refresh')).status).toBe(401);
+
+    const r2 = await post('/api/auth/refresh', `mirro_rt=${c1}`);
+    expect(r2.status).toBe(200);
+    const access = ((await r2.json()) as { access_token: string }).access_token;
+    expect((await call('GET', '/api/workspaces', access)).status).toBe(200);
+    const c2 = cookieOf(r2);
+    expect(c2).not.toBe(c1);
+
+    // replaying the already-used c1 is theft: rejected, and it kills the whole family (c2 too)
+    expect((await post('/api/auth/refresh', `mirro_rt=${c1}`)).status).toBe(401);
+    expect((await post('/api/auth/refresh', `mirro_rt=${c2}`)).status).toBe(401);
+
+    const login = await post('/api/auth/login', undefined, undefined, {
+      email,
+      password: 'a long enough pass',
+    });
+    const c3 = cookieOf(login);
+    expect((await post('/api/auth/logout', `mirro_rt=${c3}`)).status).toBe(200);
+    expect((await post('/api/auth/refresh', `mirro_rt=${c3}`)).status).toBe(401);
+  });
+});

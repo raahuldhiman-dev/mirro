@@ -35,6 +35,13 @@ export interface Repo {
   setBoardMember(boardId: string, userId: string, role: Role): Promise<void>;
   removeBoardMember(boardId: string, userId: string): Promise<boolean>;
   audit(actor: string, action: string, boardId?: string, detail?: unknown): Promise<void>;
+  saveRefresh(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+  /**
+   * Rotation: marks the token used and returns its user. If the token was already used
+   * (stolen-and-replayed), every refresh token of that user is revoked and reused=true.
+   */
+  consumeRefresh(tokenHash: string): Promise<{ userId: string; reused: boolean } | null>;
+  revokeRefresh(tokenHash: string): Promise<void>;
 }
 
 export class MemoryRepo implements Repo {
@@ -107,6 +114,24 @@ export class MemoryRepo implements Repo {
   }
   async audit(actor: string, action: string, boardId?: string) {
     this.auditLog.push({ actor, action, boardId });
+  }
+  refresh = new Map<string, { userId: string; expires: number; revoked: boolean }>();
+  async saveRefresh(userId: string, tokenHash: string, expiresAt: Date) {
+    this.refresh.set(tokenHash, { userId, expires: expiresAt.getTime(), revoked: false });
+  }
+  async consumeRefresh(tokenHash: string) {
+    const t = this.refresh.get(tokenHash);
+    if (!t || t.expires < Date.now()) return null;
+    if (t.revoked) {
+      for (const o of this.refresh.values()) if (o.userId === t.userId) o.revoked = true;
+      return { userId: t.userId, reused: true };
+    }
+    t.revoked = true;
+    return { userId: t.userId, reused: false };
+  }
+  async revokeRefresh(tokenHash: string) {
+    const t = this.refresh.get(tokenHash);
+    if (t) t.revoked = true;
   }
 }
 
@@ -243,6 +268,39 @@ export class PgRepo implements Repo {
       [boardId, userId],
     );
     return (r.rowCount ?? 0) > 0;
+  }
+  async saveRefresh(userId: string, tokenHash: string, expiresAt: Date) {
+    await this.pool.query(
+      'INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
+      [userId, tokenHash, expiresAt],
+    );
+  }
+  async consumeRefresh(tokenHash: string) {
+    // One atomic UPDATE: only an unused, unexpired token can be consumed.
+    const ok = await this.pool.query(
+      `UPDATE refresh_tokens SET revoked_at = now()
+       WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING user_id`,
+      [tokenHash],
+    );
+    if (ok.rows[0]) return { userId: ok.rows[0].user_id as string, reused: false };
+    // Not consumable: if it exists, unexpired and already revoked, someone replayed it.
+    const old = await this.pool.query(
+      'SELECT user_id FROM refresh_tokens WHERE token_hash = $1 AND expires_at > now()',
+      [tokenHash],
+    );
+    if (!old.rows[0]) return null;
+    const userId = old.rows[0].user_id as string;
+    await this.pool.query(
+      'UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
+      [userId],
+    );
+    return { userId, reused: true };
+  }
+  async revokeRefresh(tokenHash: string) {
+    await this.pool.query(
+      'UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL',
+      [tokenHash],
+    );
   }
   async audit(actor: string, action: string, boardId?: string, detail?: unknown) {
     await this.pool.query(

@@ -34,6 +34,7 @@ const app = buildApp({
     .map((s) => s.trim())
     .filter(Boolean),
   evalEnabled: process.env.EVAL_ENABLED === 'true',
+  secureCookies: process.env.NODE_ENV === 'production',
 });
 
 const port = Number(process.env.PORT ?? process.env.API_PORT ?? 4000);
