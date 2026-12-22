@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { isRole, type Role } from '@mirro/shared';
+import { isRole, verifyJwt, type Role } from '@mirro/shared';
 
 export interface Grant {
   role: Role;
@@ -13,13 +13,23 @@ export type Authenticator = (
 ) => Promise<Grant | null>;
 
 /**
- * TEMPORARY (Day 1): trusts ?dev_role=. Only active when DEV_AUTH=true and must be removed
- * once single-use ws-tickets issued by the API exist (Day 2). Production default rejects all.
+ * WebSocket auth by single-use ticket. The api issues a 60 s signed ticket
+ * (POST /api/boards/:id/ws-ticket) carrying board id + role; we verify the signature,
+ * check it is for THIS board, and burn its jti so a leaked URL cannot be replayed.
+ * The role comes only from the signed ticket, never from anything the client sends.
  */
-export function devAuthenticator(enabled: boolean): Authenticator {
-  return async (_req, _boardId, url) => {
-    if (!enabled) return null;
-    const role = url.searchParams.get('dev_role');
-    return isRole(role) ? { role } : null;
+export function ticketAuthenticator(secret: string): Authenticator {
+  const used = new Map<string, number>(); // jti -> expiry (ms)
+  return async (_req, boardId, url) => {
+    const now = Date.now();
+    for (const [jti, exp] of used) if (exp < now) used.delete(jti);
+
+    const ticket = url.searchParams.get('ticket');
+    if (!ticket) return null;
+    const c = verifyJwt(ticket, secret, 'ws');
+    if (!c || c.bid !== boardId || !c.jti || !isRole(c.role)) return null;
+    if (used.has(c.jti)) return null;
+    used.set(c.jti, c.exp * 1000);
+    return { role: c.role };
   };
 }

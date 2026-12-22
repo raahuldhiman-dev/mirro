@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { DocManager } from './docs.js';
 import { MemoryStore } from './store.js';
 import { createSyncServer } from './server.js';
-import { devAuthenticator } from './auth.js';
+import { devAuthenticator } from './test-auth.js';
 
 const B = '22222222-2222-2222-2222-222222222222';
 const closers: (() => void)[] = [];
@@ -18,7 +18,7 @@ async function start(store = new MemoryStore()) {
   const docs = new DocManager(store);
   const { server } = createSyncServer({
     docs,
-    authenticate: devAuthenticator(true),
+    authenticate: devAuthenticator,
     internalSecret: 'x'.repeat(20),
     allowedOrigins: ['http://ok.test'],
   });

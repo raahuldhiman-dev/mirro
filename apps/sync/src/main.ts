@@ -2,10 +2,12 @@ import pg from 'pg';
 import { DocManager } from './docs.js';
 import { MemoryStore, PgStore, type Store } from './store.js';
 import { createSyncServer } from './server.js';
-import { devAuthenticator } from './auth.js';
+import { ticketAuthenticator } from './auth.js';
 
 const internalSecret = process.env.INTERNAL_SECRET ?? '';
 if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET must be at least 16 chars');
+const jwtSecret = process.env.JWT_SECRET ?? '';
+if (jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 chars');
 
 // Without DATABASE_URL the server runs on an in-memory store: handy for local manual testing,
 // but nothing survives a restart. Refuse that in production.
@@ -31,7 +33,7 @@ const { server } = createSyncServer({
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
-  authenticate: devAuthenticator(process.env.DEV_AUTH === 'true'),
+  authenticate: ticketAuthenticator(jwtSecret),
 });
 
 const port = Number(process.env.PORT ?? process.env.SYNC_PORT ?? 4001);

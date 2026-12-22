@@ -1,0 +1,456 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import * as Y from 'yjs';
+import WebSocket from 'ws';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import * as syncProtocol from 'y-protocols/sync';
+import { signJwt } from '@mirro/shared';
+import { DocManager } from '../../sync/src/docs.js';
+import pg from 'pg';
+import { MemoryStore, PgStore, type Store } from '../../sync/src/store.js';
+import { createSyncServer } from '../../sync/src/server.js';
+import { ticketAuthenticator } from '../../sync/src/auth.js';
+import { buildApp } from './app.js';
+import { MemoryRepo, PgRepo, type Repo } from './repo.js';
+
+const RUN = Date.now().toString(36);
+const ANN = `ann${RUN}@example.com`;
+const BOB = `bob${RUN}@example.com`;
+const JWT = 'j'.repeat(40);
+const INTERNAL = 'i'.repeat(20);
+
+let base: string;
+let wsBase: string;
+let closeAll: () => Promise<void>;
+let syncServerOff: () => void;
+let pool: pg.Pool | undefined;
+
+beforeAll(async () => {
+  // With DATABASE_URL set the whole suite runs against real Postgres (PgRepo + PgStore).
+  let store: Store = new MemoryStore();
+  let repo: Repo = new MemoryRepo();
+  if (process.env.DATABASE_URL) {
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
+    store = new PgStore(pool);
+    repo = new PgRepo(pool);
+  }
+  const docs = new DocManager(store);
+  const { server } = createSyncServer({
+    docs,
+    authenticate: ticketAuthenticator(JWT),
+    internalSecret: INTERNAL,
+    allowedOrigins: [],
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const syncPort = (server.address() as AddressInfo).port;
+  wsBase = `ws://127.0.0.1:${syncPort}`;
+  syncServerOff = () => server.close();
+
+  const app = buildApp({
+    repo,
+    jwtSecret: JWT,
+    internalSecret: INTERNAL,
+    syncUrl: `http://127.0.0.1:${syncPort}`,
+    allowedOrigins: ['http://app.test'],
+    evalEnabled: true,
+  });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  closeAll = async () => {
+    await app.close();
+    syncServerOff();
+    await pool?.end();
+  };
+});
+afterAll(() => closeAll());
+
+interface Session {
+  board_id: string;
+  owner_token: string;
+  editor_token: string;
+  commenter_token: string;
+  viewer_token: string;
+}
+const newSession = async (): Promise<Session> =>
+  (await fetch(`${base}/api/eval/session`, { method: 'POST' })).json() as Promise<Session>;
+
+const call = (method: string, path: string, token?: string, body?: unknown) =>
+  fetch(base + path, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+const sticky = { type: 'sticky', x: 10, y: 20, w: 100, h: 80, text: 'hello' };
+
+describe('T1 /api/eval/session', () => {
+  it('returns exactly the contracted keys', async () => {
+    const s = await newSession();
+    expect(Object.keys(s).sort()).toEqual(
+      ['board_id', 'commenter_token', 'editor_token', 'owner_token', 'viewer_token'].sort(),
+    );
+  });
+
+  it('is 404 when the flag is off', async () => {
+    const { buildApp: b } = await import('./app.js');
+    const off = b({
+      repo: new MemoryRepo(),
+      jwtSecret: JWT,
+      internalSecret: INTERNAL,
+      syncUrl: 'http://127.0.0.1:1',
+      allowedOrigins: [],
+      evalEnabled: false,
+    });
+    const res = await off.inject({ method: 'POST', url: '/api/eval/session' });
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('T2-T5 objects + auth', () => {
+  it('creates, reads and patches an object', async () => {
+    const s = await newSession();
+    const created = await call('POST', `/api/boards/${s.board_id}/objects`, s.editor_token, sticky);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+
+    const list = (await (
+      await call('GET', `/api/boards/${s.board_id}/objects`, s.viewer_token)
+    ).json()) as {
+      objects: Record<string, unknown>[];
+    };
+    expect(list.objects).toHaveLength(1);
+    expect(list.objects[0]).toMatchObject({
+      id,
+      type: 'sticky',
+      x: 10,
+      y: 20,
+      w: 100,
+      h: 80,
+      text: 'hello',
+    });
+
+    const patched = await call('PATCH', `/api/boards/${s.board_id}/objects/${id}`, s.owner_token, {
+      x: 99,
+    });
+    expect(patched.status).toBe(200);
+    const after = (await (
+      await call('GET', `/api/boards/${s.board_id}/objects`, s.owner_token)
+    ).json()) as {
+      objects: Record<string, unknown>[];
+    };
+    expect(after.objects[0]).toMatchObject({ x: 99, y: 20, text: 'hello' }); // other fields kept
+  });
+
+  it('validates input and unknown ids', async () => {
+    const s = await newSession();
+    const bad = await call('POST', `/api/boards/${s.board_id}/objects`, s.editor_token, {
+      type: 'nope',
+      x: 1,
+      y: 1,
+    });
+    expect(bad.status).toBe(400);
+    const missing = await call(
+      'PATCH',
+      `/api/boards/${s.board_id}/objects/does-not-exist`,
+      s.editor_token,
+      { x: 1 },
+    );
+    expect(missing.status).toBe(404);
+    const extra = await call('PATCH', `/api/boards/${s.board_id}/objects/x`, s.editor_token, {
+      type: 'rect',
+    });
+    expect(extra.status).toBe(400); // type is immutable
+  });
+
+  it('role matrix: only owner/editor write; everyone reads', async () => {
+    const s = await newSession();
+    const want: [keyof Session, number][] = [
+      ['owner_token', 201],
+      ['editor_token', 201],
+      ['commenter_token', 403],
+      ['viewer_token', 403],
+    ];
+    for (const [k, status] of want) {
+      expect((await call('POST', `/api/boards/${s.board_id}/objects`, s[k], sticky)).status).toBe(
+        status,
+      );
+      expect((await call('GET', `/api/boards/${s.board_id}/objects`, s[k])).status).toBe(200);
+    }
+    const [{ id }] = (
+      (await (await call('GET', `/api/boards/${s.board_id}/objects`, s.owner_token)).json()) as {
+        objects: { id: string }[];
+      }
+    ).objects as [{ id: string }];
+    for (const k of ['commenter_token', 'viewer_token'] as const) {
+      expect(
+        (await call('PATCH', `/api/boards/${s.board_id}/objects/${id}`, s[k], { x: 1 })).status,
+      ).toBe(403);
+      expect((await call('DELETE', `/api/boards/${s.board_id}/objects/${id}`, s[k])).status).toBe(
+        403,
+      );
+    }
+  });
+
+  it('rejects missing, forged, expired, alg=none and other-board tokens', async () => {
+    const a = await newSession();
+    const b = await newSession();
+    const path = `/api/boards/${a.board_id}/objects`;
+    expect((await call('GET', path)).status).toBe(401);
+    expect((await call('GET', path, 'garbage')).status).toBe(401);
+
+    const forged = signJwt(
+      { typ: 'board', sub: 'x', bid: a.board_id, role: 'owner' },
+      'k'.repeat(40),
+      60,
+    );
+    expect((await call('GET', path, forged)).status).toBe(401);
+
+    const expired = signJwt({ typ: 'board', sub: 'x', bid: a.board_id, role: 'owner' }, JWT, -10);
+    expect((await call('GET', path, expired)).status).toBe(401);
+
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const algNone = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({
+      typ: 'board',
+      sub: 'x',
+      bid: a.board_id,
+      role: 'owner',
+      iss: 'mirro',
+      aud: 'mirro',
+      exp: 9999999999,
+    })}.`;
+    expect((await call('GET', path, algNone)).status).toBe(401);
+
+    // valid token for board B must not work on board A (BOLA)
+    expect((await call('GET', path, b.owner_token)).status).toBe(403);
+    // a ws ticket is not an API credential
+    const tk = (await (
+      await call('POST', `/api/boards/${a.board_id}/ws-ticket`, a.viewer_token)
+    ).json()) as {
+      ticket: string;
+    };
+    expect((await call('GET', path, tk.ticket)).status).toBe(401);
+  });
+
+  it('T7: 60 concurrent writers lose nothing', async () => {
+    const s = await newSession();
+    const tokens = [s.owner_token, s.editor_token];
+    const ids = await Promise.all(
+      Array.from({ length: 60 }, async (_, i) => {
+        const r = await call('POST', `/api/boards/${s.board_id}/objects`, tokens[i % 2], {
+          ...sticky,
+          text: `n${i}`,
+        });
+        expect(r.status).toBe(201);
+        return ((await r.json()) as { id: string }).id;
+      }),
+    );
+    expect(new Set(ids).size).toBe(60);
+
+    // concurrent PATCHes of different fields on one object must all survive
+    const target = ids[0]!;
+    await Promise.all([
+      call('PATCH', `/api/boards/${s.board_id}/objects/${target}`, s.editor_token, { x: 500 }),
+      call('PATCH', `/api/boards/${s.board_id}/objects/${target}`, s.owner_token, { y: 600 }),
+      call('PATCH', `/api/boards/${s.board_id}/objects/${target}`, s.editor_token, {
+        text: 'edited',
+      }),
+    ]);
+    const { objects } = (await (
+      await call('GET', `/api/boards/${s.board_id}/objects`, s.viewer_token)
+    ).json()) as {
+      objects: { id: string; x: number; y: number; text: string }[];
+    };
+    expect(objects).toHaveLength(60);
+    expect(objects.find((o) => o.id === target)).toMatchObject({ x: 500, y: 600, text: 'edited' });
+  });
+});
+
+/** Opens a ws with a fresh ticket and mirrors the doc locally. */
+async function openWs(boardId: string, token: string, doc = 'content') {
+  const t = (await (await call('POST', `/api/boards/${boardId}/ws-ticket`, token)).json()) as {
+    ticket: string;
+  };
+  return connect(boardId, t.ticket, doc);
+}
+function connect(boardId: string, ticket: string, doc = 'content') {
+  const ydoc = new Y.Doc();
+  const ws = new WebSocket(`${wsBase}/ws/${boardId}/${doc}?ticket=${ticket}`);
+  ws.binaryType = 'arraybuffer';
+  ws.on('message', (d: ArrayBuffer) => {
+    const dec = decoding.createDecoder(new Uint8Array(d));
+    if (decoding.readVarUint(dec) !== 0) return;
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 0);
+    syncProtocol.readSyncMessage(dec, enc, ydoc, 'remote');
+    if (encoding.length(enc) > 1) ws.send(encoding.toUint8Array(enc));
+  });
+  const opened = new Promise<boolean>((res) => {
+    ws.on('open', () => res(true));
+    ws.on('error', () => res(false));
+    ws.on('unexpected-response', () => res(false));
+  });
+  return { ydoc, ws, opened };
+}
+
+describe('T6 REST writes are visible through the CRDT', () => {
+  it('an open ws client sees REST-created and patched objects live', async () => {
+    const s = await newSession();
+    const c = await openWs(s.board_id, s.viewer_token);
+    expect(await c.opened).toBe(true);
+
+    const { id } = (await (
+      await call('POST', `/api/boards/${s.board_id}/objects`, s.editor_token, sticky)
+    ).json()) as {
+      id: string;
+    };
+    await call('PATCH', `/api/boards/${s.board_id}/objects/${id}`, s.editor_token, { x: 7 });
+    await new Promise((r) => setTimeout(r, 200));
+    const obj = (c.ydoc.getMap('objects') as Y.Map<Y.Map<unknown>>).get(id);
+    expect(obj?.get('x')).toBe(7);
+    expect(String(obj?.get('text'))).toBe('hello');
+    c.ws.close();
+  });
+});
+
+describe('ws tickets', () => {
+  it('are single use', async () => {
+    const s = await newSession();
+    const t = (await (
+      await call('POST', `/api/boards/${s.board_id}/ws-ticket`, s.viewer_token)
+    ).json()) as {
+      ticket: string;
+    };
+    const first = connect(s.board_id, t.ticket);
+    expect(await first.opened).toBe(true);
+    const replay = connect(s.board_id, t.ticket);
+    expect(await replay.opened).toBe(false);
+    first.ws.close();
+  });
+
+  it('do not work on another board and cannot be forged', async () => {
+    const a = await newSession();
+    const b = await newSession();
+    const t = (await (
+      await call('POST', `/api/boards/${a.board_id}/ws-ticket`, a.owner_token)
+    ).json()) as {
+      ticket: string;
+    };
+    expect(await connect(b.board_id, t.ticket).opened).toBe(false);
+    const forged = signJwt(
+      { typ: 'ws', sub: 'x', bid: a.board_id, role: 'owner', jti: 'z' },
+      'q'.repeat(40),
+      60,
+    );
+    expect(await connect(a.board_id, forged).opened).toBe(false);
+  });
+
+  it('carry the role: a viewer ticket cannot write content', async () => {
+    const s = await newSession();
+    const c = await openWs(s.board_id, s.viewer_token);
+    expect(await c.opened).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    c.ydoc.getMap('objects').set('evil', new Y.Map());
+    // push the local change as an update frame
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 0);
+    syncProtocol.writeUpdate(enc, Y.encodeStateAsUpdate(c.ydoc));
+    c.ws.send(encoding.toUint8Array(enc));
+    await new Promise((r) => setTimeout(r, 200));
+    const list = (await (
+      await call('GET', `/api/boards/${s.board_id}/objects`, s.owner_token)
+    ).json()) as {
+      objects: unknown[];
+    };
+    expect(list.objects).toHaveLength(0);
+    c.ws.close();
+  });
+});
+
+describe('users, workspaces, boards', () => {
+  it('register -> login -> workspace -> board -> member role', async () => {
+    const reg = await call('POST', '/api/auth/register', undefined, {
+      email: ANN.toUpperCase(),
+      password: 'correct horse battery',
+      name: 'Ann',
+    });
+    expect(reg.status).toBe(201);
+    const dup = await call('POST', '/api/auth/register', undefined, {
+      email: ANN,
+      password: 'correct horse battery',
+      name: 'Ann2',
+    });
+    expect(dup.status).toBe(409);
+    expect(
+      (
+        await call('POST', '/api/auth/register', undefined, {
+          email: 'a@b.co',
+          password: 'short',
+          name: 'x',
+        })
+      ).status,
+    ).toBe(400);
+
+    const bad = await call('POST', '/api/auth/login', undefined, {
+      email: ANN,
+      password: 'wrong wrong wrong',
+    });
+    expect(bad.status).toBe(401);
+    const login = (await (
+      await call('POST', '/api/auth/login', undefined, {
+        email: ANN,
+        password: 'correct horse battery',
+      })
+    ).json()) as { access_token: string };
+
+    const ws = (await (
+      await call('POST', '/api/workspaces', login.access_token, { name: 'Team' })
+    ).json()) as { id: string };
+    const board = (await (
+      await call('POST', `/api/workspaces/${ws.id}/boards`, login.access_token, { title: 'Retro' })
+    ).json()) as { id: string };
+
+    // owner can write through the REST object API with a user token
+    expect(
+      (await call('POST', `/api/boards/${board.id}/objects`, login.access_token, sticky)).status,
+    ).toBe(201);
+
+    // another user has no access until made a member, then only the granted role
+    const bob = (await (
+      await call('POST', '/api/auth/register', undefined, {
+        email: BOB,
+        password: 'another long pass',
+        name: 'Bob',
+      })
+    ).json()) as { access_token: string };
+    expect((await call('GET', `/api/boards/${board.id}/objects`, bob.access_token)).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await call('POST', `/api/boards/${board.id}/members`, login.access_token, {
+          email: BOB,
+          role: 'viewer',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await call('GET', `/api/boards/${board.id}/objects`, bob.access_token)).status).toBe(
+      200,
+    );
+    expect(
+      (await call('POST', `/api/boards/${board.id}/objects`, bob.access_token, sticky)).status,
+    ).toBe(403);
+    // non-owner cannot manage members
+    expect(
+      (
+        await call('POST', `/api/boards/${board.id}/members`, bob.access_token, {
+          email: BOB,
+          role: 'owner',
+        })
+      ).status,
+    ).toBe(403);
+  });
+});

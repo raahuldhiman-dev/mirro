@@ -5,8 +5,16 @@ import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
-import { canWriteDoc, isDocName, type DocName, type Role } from '@mirro/shared';
+import {
+  canWriteDoc,
+  createObjectSchema,
+  isDocName,
+  patchObjectSchema,
+  type DocName,
+  type Role,
+} from '@mirro/shared';
 import type { DocManager, DocEntry } from './docs.js';
+import { BoardFullError, createObject, deleteObject, listObjects, patchObject } from './objects.js';
 import type { Authenticator } from './auth.js';
 
 const MSG_SYNC = 0;
@@ -47,12 +55,62 @@ export function createSyncServer(opts: ServerOptions) {
         res.writeHead(401).end();
         return;
       }
-      // Day 2: object read/write endpoints used by api + worker live here.
-      res.writeHead(404).end();
+      void handleInternal(req, res, url).catch((e) => {
+        log('internal error', e);
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
       return;
     }
     res.writeHead(404).end();
   });
+
+  /** /internal/boards/:id/objects[/:oid] - used by api (REST hooks) and worker (AI results). */
+  async function handleInternal(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    const m = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/objects(?:\/([0-9a-zA-Z-]{1,64}))?$/.exec(
+      url.pathname,
+    );
+    if (!m) return void res.writeHead(404).end();
+    const [, boardId, oid] = m as unknown as [string, string, string | undefined];
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    let body: unknown;
+    if (req.method === 'POST' || req.method === 'PATCH') {
+      const raw = await readBody(req, 100_000);
+      if (raw === null) return json(413, { error: 'body too large' });
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return json(400, { error: 'invalid json' });
+      }
+    }
+    const { doc } = await opts.docs.get(boardId, 'content');
+    if (req.method === 'GET' && !oid) return json(200, { objects: listObjects(doc) });
+    if (req.method === 'POST' && !oid) {
+      const parsed = createObjectSchema.safeParse(body);
+      if (!parsed.success) return json(400, { error: 'validation', issues: parsed.error.issues });
+      try {
+        return json(201, { id: createObject(doc, parsed.data) });
+      } catch (e) {
+        if (e instanceof BoardFullError) return json(409, { error: e.message });
+        throw e;
+      }
+    }
+    if (req.method === 'PATCH' && oid) {
+      const parsed = patchObjectSchema.safeParse(body);
+      if (!parsed.success) return json(400, { error: 'validation', issues: parsed.error.issues });
+      const updated = patchObject(doc, oid, parsed.data);
+      return updated ? json(200, updated) : json(404, { error: 'object not found' });
+    }
+    if (req.method === 'DELETE' && oid) {
+      return deleteObject(doc, oid)
+        ? json(200, { ok: true })
+        : json(404, { error: 'object not found' });
+    }
+    json(405, { error: 'method not allowed' });
+  }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload });
 
@@ -192,6 +250,23 @@ export function createSyncServer(opts: ServerOptions) {
   }
 
   return { server, wss };
+}
+
+/** Reads a request body up to `max` bytes; null if it was larger. */
+function readBody(req: http.IncomingMessage, max: number): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > max) {
+        resolve(null);
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
 }
 
 function reject(socket: import('node:stream').Duplex, status: number) {

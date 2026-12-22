@@ -1,0 +1,328 @@
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import {
+  ROLES,
+  canManageMembers,
+  canWriteDoc,
+  createObjectSchema,
+  patchObjectSchema,
+  signJwt,
+  verifyJwt,
+  type Role,
+} from '@mirro/shared';
+import type { Repo } from './repo.js';
+import { hashPassword, verifyPassword } from './password.js';
+import { RateLimiter } from './ratelimit.js';
+
+export interface AppOptions {
+  repo: Repo;
+  jwtSecret: string;
+  internalSecret: string;
+  syncUrl: string;
+  allowedOrigins: string[];
+  evalEnabled: boolean;
+  /** Test hook: override fetch used to reach the sync service. */
+  fetchImpl?: typeof fetch;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ACCESS_TTL = 60 * 60; // 1 h for now; refresh tokens (15 min access) are not built yet
+const EVAL_TTL = 24 * 60 * 60;
+const WS_TICKET_TTL = 60;
+
+const registerSchema = z.object({
+  email: z.string().email().max(254),
+  password: z.string().min(10).max(200),
+  name: z.string().min(1).max(100),
+});
+const loginSchema = z.object({ email: z.string().max(254), password: z.string().max(200) });
+const titleSchema = z.object({ name: z.string().min(1).max(100) });
+const boardSchema = z.object({ title: z.string().min(1).max(200) });
+const memberSchema = z.object({ email: z.string().email(), role: z.enum(ROLES) });
+
+export function buildApp(opts: AppOptions) {
+  const { repo } = opts;
+  const doFetch = opts.fetchImpl ?? fetch;
+  const app = Fastify({ bodyLimit: 100_000, trustProxy: true, logger: false });
+
+  const loginLimiter = new RateLimiter(10, 60_000);
+  const registerLimiter = new RateLimiter(10, 60_000);
+  const evalLimiter = new RateLimiter(120, 60_000); // generous: graders create many sessions
+  let dummyHash: Promise<string> | undefined;
+
+  // --- CORS + security headers (strict allow-list; no wildcard) ---
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'no-referrer');
+    reply.header('cache-control', 'no-store');
+    const origin = req.headers.origin;
+    if (origin && opts.allowedOrigins.includes(origin)) {
+      reply.header('access-control-allow-origin', origin);
+      reply.header('vary', 'origin');
+    }
+    if (req.method === 'OPTIONS') {
+      reply.header('access-control-allow-methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      reply.header('access-control-allow-headers', 'authorization,content-type');
+      reply.header('access-control-max-age', '600');
+      return reply.code(204).send();
+    }
+  });
+
+  // Never leak stack traces; validation / parse errors become 400 JSON.
+  app.setErrorHandler((err: { statusCode?: number }, _req, reply) => {
+    const status = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) console.error('api error', err);
+    reply.code(status).send({ error: status === 500 ? 'internal error' : 'bad request' });
+  });
+  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'not found' }));
+
+  // --- helpers ---
+  const bearer = (req: FastifyRequest) => {
+    const h = req.headers.authorization;
+    return h?.startsWith('Bearer ') ? h.slice(7).trim() : null;
+  };
+
+  /** Authenticated user id from an access token, or replies 401. */
+  function requireUser(req: FastifyRequest, reply: FastifyReply): string | null {
+    const t = bearer(req);
+    const c = t ? verifyJwt(t, opts.jwtSecret, 'access') : null;
+    if (!c) {
+      reply.code(401).send({ error: 'unauthorized' });
+      return null;
+    }
+    return c.sub;
+  }
+
+  /**
+   * Resolves the caller's role on a board from EITHER a board-scoped token (eval users) or a
+   * user access token (workspace/board membership). The path's board id is always checked
+   * against the token / membership, so a token for board A is useless on board B (no BOLA).
+   */
+  async function boardRole(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    boardId: string,
+  ): Promise<{ role: Role; actor: string } | null> {
+    const t = bearer(req);
+    const c = t ? verifyJwt(t, opts.jwtSecret) : null;
+    if (!c || (c.typ !== 'board' && c.typ !== 'access')) {
+      reply.code(401).send({ error: 'unauthorized' });
+      return null;
+    }
+    if (!UUID.test(boardId)) {
+      reply.code(404).send({ error: 'board not found' });
+      return null;
+    }
+    let role: Role | null = null;
+    if (c.typ === 'board') {
+      if (c.bid === boardId && (ROLES as readonly string[]).includes(c.role ?? '')) {
+        role = (await repo.boardExists(boardId)) ? (c.role as Role) : null;
+      }
+    } else {
+      role = await repo.boardRole(c.sub, boardId);
+    }
+    if (!role) {
+      reply.code(403).send({ error: 'forbidden' });
+      return null;
+    }
+    return { role, actor: c.sub };
+  }
+
+  async function sync(method: string, path: string, body?: unknown) {
+    const res = await doFetch(opts.syncUrl + path, {
+      method,
+      headers: { 'x-internal-secret': opts.internalSecret, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : {} };
+  }
+
+  const issueAccess = (userId: string) =>
+    signJwt({ typ: 'access', sub: userId }, opts.jwtSecret, ACCESS_TTL);
+
+  // --- health ---
+  app.get('/healthz', async () => ({ ok: true, service: 'api' }));
+
+  // --- test hooks (T1) ---
+  app.post('/api/eval/session', async (req, reply) => {
+    if (!opts.evalEnabled) return reply.code(404).send({ error: 'not found' });
+    if (!evalLimiter.allow(req.ip)) return reply.code(429).send({ error: 'rate limited' });
+    const boardId = await repo.createEvalBoard();
+    const tok = (role: Role) =>
+      signJwt(
+        { typ: 'board', sub: `eval:${role}:${boardId}`, bid: boardId, role },
+        opts.jwtSecret,
+        EVAL_TTL,
+      );
+    await repo.audit('eval', 'eval.session', boardId);
+    return reply.code(200).send({
+      board_id: boardId,
+      owner_token: tok('owner'),
+      editor_token: tok('editor'),
+      commenter_token: tok('commenter'),
+      viewer_token: tok('viewer'),
+    });
+  });
+
+  // --- auth ---
+  app.post('/api/auth/register', async (req, reply) => {
+    if (!registerLimiter.allow(req.ip)) return reply.code(429).send({ error: 'rate limited' });
+    const p = registerSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    const user = await repo.createUser(
+      p.data.email,
+      p.data.name,
+      await hashPassword(p.data.password),
+    );
+    if (!user) return reply.code(409).send({ error: 'email already registered' });
+    await repo.audit(user.id, 'auth.register');
+    return reply.code(201).send({
+      access_token: issueAccess(user.id),
+      user: { id: user.id, email: user.email, name: user.name },
+    });
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    const p = loginSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation' });
+    if (!loginLimiter.allow(`${req.ip}:${p.data.email.toLowerCase()}`)) {
+      return reply.code(429).send({ error: 'rate limited' });
+    }
+    const user = await repo.findUserByEmail(p.data.email);
+    // Same work and same message whether or not the email exists.
+    dummyHash ??= hashPassword('not-a-real-password');
+    const ok = await verifyPassword(p.data.password, user?.passwordHash ?? (await dummyHash));
+    if (!user || !ok) return reply.code(401).send({ error: 'invalid credentials' });
+    await repo.audit(user.id, 'auth.login');
+    return {
+      access_token: issueAccess(user.id),
+      user: { id: user.id, email: user.email, name: user.name },
+    };
+  });
+
+  // --- workspaces & boards ---
+  app.get('/api/workspaces', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    return { workspaces: await repo.listWorkspaces(uid) };
+  });
+  app.post('/api/workspaces', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    const p = titleSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    return reply.code(201).send(await repo.createWorkspace(uid, p.data.name));
+  });
+  app.get<{ Params: { id: string } }>('/api/workspaces/:id/boards', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    if (!UUID.test(req.params.id) || !(await repo.workspaceRole(uid, req.params.id))) {
+      return reply.code(403).send({ error: 'forbidden' });
+    }
+    return { boards: await repo.listBoards(req.params.id) };
+  });
+  app.post<{ Params: { id: string } }>('/api/workspaces/:id/boards', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    const role = UUID.test(req.params.id) ? await repo.workspaceRole(uid, req.params.id) : null;
+    if (role !== 'owner' && role !== 'editor') return reply.code(403).send({ error: 'forbidden' });
+    const p = boardSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    return reply.code(201).send(await repo.createBoard(req.params.id, p.data.title));
+  });
+
+  // --- board members (owner only) ---
+  app.get<{ Params: { id: string } }>('/api/boards/:id/members', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    if (!canManageMembers(r.role)) return reply.code(403).send({ error: 'forbidden' });
+    return { members: await repo.listMembers(req.params.id) };
+  });
+  app.post<{ Params: { id: string } }>('/api/boards/:id/members', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    if (!canManageMembers(r.role)) return reply.code(403).send({ error: 'forbidden' });
+    const p = memberSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    const user = await repo.findUserByEmail(p.data.email);
+    if (!user) return reply.code(404).send({ error: 'user not found' });
+    await repo.setBoardMember(req.params.id, user.id, p.data.role);
+    await repo.audit(r.actor, 'member.set', req.params.id, { user: user.id, role: p.data.role });
+    return reply.code(200).send({ user_id: user.id, role: p.data.role });
+  });
+  app.delete<{ Params: { id: string }; Querystring: { user_id?: string } }>(
+    '/api/boards/:id/members',
+    async (req, reply) => {
+      const r = await boardRole(req, reply, req.params.id);
+      if (!r) return;
+      if (!canManageMembers(r.role)) return reply.code(403).send({ error: 'forbidden' });
+      const uid = req.query.user_id ?? '';
+      if (!UUID.test(uid)) return reply.code(400).send({ error: 'user_id required' });
+      const removed = await repo.removeBoardMember(req.params.id, uid);
+      if (removed) await repo.audit(r.actor, 'member.remove', req.params.id, { user: uid });
+      return removed ? { ok: true } : reply.code(404).send({ error: 'not a board member' });
+    },
+  );
+
+  // --- WebSocket ticket: 60 s, single use, role fixed here ---
+  app.post<{ Params: { id: string } }>('/api/boards/:id/ws-ticket', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    const ticket = signJwt(
+      { typ: 'ws', sub: r.actor, bid: req.params.id, role: r.role, jti: randomUUID() },
+      opts.jwtSecret,
+      WS_TICKET_TTL,
+    );
+    return { ticket, role: r.role, expires_in: WS_TICKET_TTL };
+  });
+
+  // --- objects (T2-T4): thin client of the sync service; the CRDT is the source of truth ---
+  const objPath = (board: string, oid?: string) =>
+    `/internal/boards/${board}/objects${oid ? `/${encodeURIComponent(oid)}` : ''}`;
+
+  app.get<{ Params: { id: string } }>('/api/boards/:id/objects', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    const s = await sync('GET', objPath(req.params.id));
+    return reply.code(s.status).send(s.body);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/boards/:id/objects', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    if (!canWriteDoc(r.role, 'content')) return reply.code(403).send({ error: 'forbidden' });
+    const p = createObjectSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    const s = await sync('POST', objPath(req.params.id), p.data);
+    return reply.code(s.status).send(s.body);
+  });
+
+  app.patch<{ Params: { id: string; oid: string } }>(
+    '/api/boards/:id/objects/:oid',
+    async (req, reply) => {
+      const r = await boardRole(req, reply, req.params.id);
+      if (!r) return;
+      if (!canWriteDoc(r.role, 'content')) return reply.code(403).send({ error: 'forbidden' });
+      const p = patchObjectSchema.safeParse(req.body);
+      if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+      const s = await sync('PATCH', objPath(req.params.id, req.params.oid), p.data);
+      return reply.code(s.status).send(s.body);
+    },
+  );
+
+  app.delete<{ Params: { id: string; oid: string } }>(
+    '/api/boards/:id/objects/:oid',
+    async (req, reply) => {
+      const r = await boardRole(req, reply, req.params.id);
+      if (!r) return;
+      if (!canWriteDoc(r.role, 'content')) return reply.code(403).send({ error: 'forbidden' });
+      const s = await sync('DELETE', objPath(req.params.id, req.params.oid));
+      return reply.code(s.status).send(s.body);
+    },
+  );
+
+  return app;
+}

@@ -1,0 +1,257 @@
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import type { Role } from '@mirro/shared';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+}
+export interface Workspace {
+  id: string;
+  name: string;
+}
+export interface Board {
+  id: string;
+  workspace_id: string;
+  title: string;
+}
+
+/** Everything the api needs from the database. Memory impl for tests, Pg impl for real. */
+export interface Repo {
+  createEvalBoard(): Promise<string>;
+  boardExists(boardId: string): Promise<boolean>;
+  createUser(email: string, name: string, passwordHash: string): Promise<User | null>;
+  findUserByEmail(email: string): Promise<User | null>;
+  createWorkspace(ownerId: string, name: string): Promise<Workspace>;
+  listWorkspaces(userId: string): Promise<(Workspace & { role: Role })[]>;
+  workspaceRole(userId: string, workspaceId: string): Promise<Role | null>;
+  createBoard(workspaceId: string, title: string): Promise<Board>;
+  listBoards(workspaceId: string): Promise<Board[]>;
+  /** Board-level role if set, else the user's workspace role. */
+  boardRole(userId: string, boardId: string): Promise<Role | null>;
+  listMembers(boardId: string): Promise<{ user_id: string; email: string; role: Role }[]>;
+  setBoardMember(boardId: string, userId: string, role: Role): Promise<void>;
+  removeBoardMember(boardId: string, userId: string): Promise<boolean>;
+  audit(actor: string, action: string, boardId?: string, detail?: unknown): Promise<void>;
+}
+
+export class MemoryRepo implements Repo {
+  users = new Map<string, User>();
+  workspaces = new Map<string, Workspace & { members: Map<string, Role> }>();
+  boards = new Map<string, Board & { members: Map<string, Role> }>();
+  auditLog: { actor: string; action: string; boardId?: string }[] = [];
+
+  async createEvalBoard() {
+    const id = randomUUID();
+    this.boards.set(id, { id, workspace_id: 'eval', title: 'eval', members: new Map() });
+    return id;
+  }
+  async boardExists(id: string) {
+    return this.boards.has(id);
+  }
+  async createUser(email: string, name: string, passwordHash: string) {
+    email = email.toLowerCase();
+    if ([...this.users.values()].some((u) => u.email === email)) return null;
+    const u = { id: randomUUID(), email, name, passwordHash };
+    this.users.set(u.id, u);
+    return u;
+  }
+  async findUserByEmail(email: string) {
+    return [...this.users.values()].find((u) => u.email === email.toLowerCase()) ?? null;
+  }
+  async createWorkspace(ownerId: string, name: string) {
+    const w = { id: randomUUID(), name, members: new Map<string, Role>([[ownerId, 'owner']]) };
+    this.workspaces.set(w.id, w);
+    return { id: w.id, name };
+  }
+  async listWorkspaces(userId: string) {
+    return [...this.workspaces.values()]
+      .filter((w) => w.members.has(userId))
+      .map((w) => ({ id: w.id, name: w.name, role: w.members.get(userId)! }));
+  }
+  async workspaceRole(userId: string, wid: string) {
+    return this.workspaces.get(wid)?.members.get(userId) ?? null;
+  }
+  async createBoard(workspace_id: string, title: string) {
+    const b = { id: randomUUID(), workspace_id, title, members: new Map<string, Role>() };
+    this.boards.set(b.id, b);
+    return { id: b.id, workspace_id, title };
+  }
+  async listBoards(wid: string) {
+    return [...this.boards.values()]
+      .filter((b) => b.workspace_id === wid)
+      .map(({ id, workspace_id, title }) => ({ id, workspace_id, title }));
+  }
+  async boardRole(userId: string, boardId: string) {
+    const b = this.boards.get(boardId);
+    if (!b) return null;
+    return (
+      b.members.get(userId) ?? this.workspaces.get(b.workspace_id)?.members.get(userId) ?? null
+    );
+  }
+  async listMembers(boardId: string) {
+    const b = this.boards.get(boardId);
+    return [...(b?.members ?? [])].map(([user_id, role]) => ({
+      user_id,
+      email: this.users.get(user_id)?.email ?? '',
+      role,
+    }));
+  }
+  async setBoardMember(boardId: string, userId: string, role: Role) {
+    this.boards.get(boardId)?.members.set(userId, role);
+  }
+  async removeBoardMember(boardId: string, userId: string) {
+    return this.boards.get(boardId)?.members.delete(userId) ?? false;
+  }
+  async audit(actor: string, action: string, boardId?: string) {
+    this.auditLog.push({ actor, action, boardId });
+  }
+}
+
+export class PgRepo implements Repo {
+  private evalWs?: string;
+  constructor(private pool: pg.Pool) {}
+
+  /** Eval boards need a workspace (FK). One system user + one "eval" workspace, created lazily. */
+  private async evalWorkspace(): Promise<string> {
+    if (this.evalWs) return this.evalWs;
+    const u = await this.pool.query(
+      `INSERT INTO users (email, password_hash, name) VALUES ('eval@system.invalid','!','eval')
+       ON CONFLICT (email) DO UPDATE SET name = users.name RETURNING id`,
+    );
+    const userId = u.rows[0].id as string;
+    const existing = await this.pool.query(
+      `SELECT id FROM workspaces WHERE owner_id = $1 AND name = 'eval' LIMIT 1`,
+      [userId],
+    );
+    if (existing.rows[0]) return (this.evalWs = existing.rows[0].id as string);
+    const w = await this.pool.query(
+      `INSERT INTO workspaces (name, owner_id) VALUES ('eval', $1) RETURNING id`,
+      [userId],
+    );
+    return (this.evalWs = w.rows[0].id as string);
+  }
+
+  async createEvalBoard() {
+    const ws = await this.evalWorkspace();
+    const r = await this.pool.query(
+      `INSERT INTO boards (workspace_id, title, is_eval) VALUES ($1,'eval board',true) RETURNING id`,
+      [ws],
+    );
+    return r.rows[0].id as string;
+  }
+  async boardExists(id: string) {
+    const r = await this.pool.query('SELECT 1 FROM boards WHERE id = $1', [id]);
+    return r.rowCount === 1;
+  }
+  async createUser(email: string, name: string, passwordHash: string) {
+    const r = await this.pool.query(
+      `INSERT INTO users (email, name, password_hash) VALUES ($1,$2,$3)
+       ON CONFLICT (email) DO NOTHING RETURNING id, email, name, password_hash`,
+      [email.toLowerCase(), name, passwordHash],
+    );
+    return r.rows[0] ? toUser(r.rows[0]) : null;
+  }
+  async findUserByEmail(email: string) {
+    const r = await this.pool.query(
+      'SELECT id, email, name, password_hash FROM users WHERE email = $1',
+      [email.toLowerCase()],
+    );
+    return r.rows[0] ? toUser(r.rows[0]) : null;
+  }
+  async createWorkspace(ownerId: string, name: string) {
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      const w = await c.query(
+        'INSERT INTO workspaces (name, owner_id) VALUES ($1,$2) RETURNING id, name',
+        [name, ownerId],
+      );
+      await c.query(
+        `INSERT INTO memberships (workspace_id, user_id, role) VALUES ($1,$2,'owner')`,
+        [w.rows[0].id, ownerId],
+      );
+      await c.query('COMMIT');
+      return w.rows[0] as Workspace;
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  async listWorkspaces(userId: string) {
+    const r = await this.pool.query(
+      `SELECT w.id, w.name, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
+       WHERE m.user_id = $1 ORDER BY w.created_at`,
+      [userId],
+    );
+    return r.rows;
+  }
+  async workspaceRole(userId: string, wid: string) {
+    const r = await this.pool.query(
+      'SELECT role FROM memberships WHERE user_id = $1 AND workspace_id = $2',
+      [userId, wid],
+    );
+    return (r.rows[0]?.role as Role) ?? null;
+  }
+  async createBoard(workspaceId: string, title: string) {
+    const r = await this.pool.query(
+      'INSERT INTO boards (workspace_id, title) VALUES ($1,$2) RETURNING id, workspace_id, title',
+      [workspaceId, title],
+    );
+    return r.rows[0] as Board;
+  }
+  async listBoards(wid: string) {
+    const r = await this.pool.query(
+      'SELECT id, workspace_id, title FROM boards WHERE workspace_id = $1 AND NOT is_eval ORDER BY created_at',
+      [wid],
+    );
+    return r.rows;
+  }
+  async boardRole(userId: string, boardId: string) {
+    const r = await this.pool.query(
+      `SELECT COALESCE(bm.role, m.role) AS role
+       FROM boards b
+       LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $1
+       LEFT JOIN memberships m ON m.workspace_id = b.workspace_id AND m.user_id = $1
+       WHERE b.id = $2`,
+      [userId, boardId],
+    );
+    return (r.rows[0]?.role as Role) ?? null;
+  }
+  async listMembers(boardId: string) {
+    const r = await this.pool.query(
+      `SELECT bm.user_id, u.email, bm.role FROM board_members bm JOIN users u ON u.id = bm.user_id
+       WHERE bm.board_id = $1`,
+      [boardId],
+    );
+    return r.rows;
+  }
+  async setBoardMember(boardId: string, userId: string, role: Role) {
+    await this.pool.query(
+      `INSERT INTO board_members (board_id, user_id, role) VALUES ($1,$2,$3)
+       ON CONFLICT (board_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+      [boardId, userId, role],
+    );
+  }
+  async removeBoardMember(boardId: string, userId: string) {
+    const r = await this.pool.query(
+      'DELETE FROM board_members WHERE board_id = $1 AND user_id = $2',
+      [boardId, userId],
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+  async audit(actor: string, action: string, boardId?: string, detail?: unknown) {
+    await this.pool.query(
+      'INSERT INTO audit_log (actor, action, board_id, detail) VALUES ($1,$2,$3,$4)',
+      [actor, action, boardId ?? null, detail ? JSON.stringify(detail) : null],
+    );
+  }
+}
+
+function toUser(r: { id: string; email: string; name: string; password_hash: string }): User {
+  return { id: r.id, email: r.email, name: r.name, passwordHash: r.password_hash };
+}

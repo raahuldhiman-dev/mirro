@@ -15,7 +15,7 @@
     "migrate": "node scripts/migrate.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "typecheck": "tsc -b --noEmit false --pretty",
+    "typecheck": "tsc -b --noEmit false --pretty && tsc -p tsconfig.tests.json --pretty",
     "test": "vitest run",
     "audit:prod": "npm audit --omit=dev --audit-level=high"
   },
