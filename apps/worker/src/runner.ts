@@ -14,8 +14,11 @@ import {
   planCluster,
   planDiagram,
   planSummary,
+  bounds,
   sanitizeClusters,
   sanitizeDiagram,
+  poolSmallFlows,
+  splitFlows,
 } from './plan.js';
 import { runChain, type AiInput, type Provider } from './providers.js';
 
@@ -30,6 +33,9 @@ export interface BoardObject {
   text: string;
   /** Set on objects the AI created (cluster frames, summary sticky). */
   ai?: string;
+  /** Connector endpoints (object ids). */
+  from?: string;
+  to?: string;
 }
 
 /** The worker never touches the Yjs doc directly: it reads and writes through the sync service. */
@@ -49,6 +55,7 @@ export interface RunnerDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
+const MAX_FLOWS = 5;
 const clip = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 const backoff = (attempts: number) => 2000 * 3 ** Math.max(0, attempts - 1);
 
@@ -61,65 +68,124 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
   const log = d.log ?? (() => undefined);
   try {
     const objs = await d.sync.getObjects(job.boardId);
-    let input: AiInput;
-    let accept: (parsed: unknown) => void = () => undefined;
-    let toOps: (output: unknown) => { ops: BatchOp[]; info: Record<string, unknown> };
+    type Plan = {
+      input: AiInput;
+      accept?: (parsed: unknown) => void;
+      toOps: (output: unknown) => { ops: BatchOp[]; info: Record<string, unknown> };
+    };
+    const plans: Plan[] = [];
+    // Cluster and summary run once per separate flow on the board (see splitFlows).
+    const flows = splitFlows(objs)
+      .map((f) => f.filter((o) => !o.ai))
+      .filter((f) => f.length)
+      .sort((x, y) => y.length - x.length)
+      .slice(0, MAX_FLOWS);
+    flows.sort((x, y) => Math.min(...x.map((o) => o.x)) - Math.min(...y.map((o) => o.x)));
 
     if (job.kind === 'cluster') {
-      const stickies = objs
-        .filter((o) => o.type === 'sticky' && !o.ai && o.text.trim())
-        .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
-        .slice(0, MAX_AI_STICKIES);
-      if (stickies.length < 2)
-        throw new NonRetryableError('Need at least 2 sticky notes with text');
-      input = { stickies: stickies.map((s) => ({ id: s.id, text: clip(s.text, 300) })) };
-      toOps = (out) => {
-        const clean = sanitizeClusters(out as ClusterOutput, new Set(stickies.map((s) => s.id)));
-        return {
-          // a re-run replaces the previous AI frames instead of stacking new ones on top
-          ops: [...removeAi(objs, 'cluster'), ...planCluster(stickies, clean)],
-          info: {
-            clusters: clean.clusters.map((c) => ({ label: c.label, count: c.stickyIds.length })),
+      const isNote = (o: BoardObject) => o.type === 'sticky' && !!o.text.trim();
+      const perFlow = poolSmallFlows(flows, isNote, 2)
+        .map((f) =>
+          f
+            .filter(isNote)
+            .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
+            .slice(0, MAX_AI_STICKIES),
+        )
+        .filter((st) => st.length >= 2);
+      if (!perFlow.length) throw new NonRetryableError('Need at least 2 sticky notes with text');
+      perFlow.forEach((stickies, fi) =>
+        plans.push({
+          input: { stickies: stickies.map((s) => ({ id: s.id, text: clip(s.text, 300) })) },
+          toOps: (out) => {
+            const clean = sanitizeClusters(
+              out as ClusterOutput,
+              new Set(stickies.map((s) => s.id)),
+            );
+            return {
+              ops: planCluster(stickies, clean, `f${fi}_`),
+              info: {
+                clusters: clean.clusters.map((c) => ({
+                  label: c.label,
+                  count: c.stickyIds.length,
+                })),
+              },
+            };
           },
-        };
-      };
+        }),
+      );
     } else if (job.kind === 'diagram') {
       const p = diagramParams.safeParse(job.params);
       if (!p.success) throw new NonRetryableError('Describe the diagram as text');
-      input = { text: p.data.text };
-      accept = (out) => {
-        if (!sanitizeDiagram(out as DiagramOutput).nodes.length) throw new Error('empty diagram');
-      };
-      toOps = (out) => {
-        const clean = sanitizeDiagram(out as DiagramOutput);
-        return {
-          ops: planDiagram(clean, objs),
-          info: { nodes: clean.nodes.length, edges: clean.edges.length },
-        };
-      };
-    } else {
-      const items = objs
-        .filter((o) => o.type !== 'connector' && !o.ai && o.text.trim())
-        .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
-        .slice(0, MAX_AI_STICKIES);
-      if (!items.length) throw new NonRetryableError('The board has no text to summarise');
-      input = { items: items.map((o) => ({ id: o.id, type: o.type, text: clip(o.text, 300) })) };
-      toOps = (out) => ({
-        ops: [
-          ...removeAi(objs, 'summary'),
-          ...planSummary(
-            out as SummaryOutput,
-            objs.filter((o) => o.ai !== 'summary'),
-          ),
-        ],
-        info: { summary: out },
+      plans.push({
+        input: { text: p.data.text },
+        accept: (out) => {
+          if (!sanitizeDiagram(out as DiagramOutput).nodes.length) throw new Error('empty diagram');
+        },
+        toOps: (out) => {
+          const clean = sanitizeDiagram(out as DiagramOutput);
+          return {
+            ops: planDiagram(clean, objs),
+            info: { nodes: clean.nodes.length, edges: clean.edges.length },
+          };
+        },
       });
+    } else {
+      const hasText = (o: BoardObject) => !!o.text.trim();
+      const perFlow = poolSmallFlows(flows, hasText, 3)
+        .map((f) => ({
+          all: f,
+          items: f
+            .filter((o) => o.text.trim())
+            .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
+            .slice(0, MAX_AI_STICKIES),
+        }))
+        .filter((f) => f.items.length);
+      if (!perFlow.length) throw new NonRetryableError('The board has no text to summarise');
+      perFlow.forEach((f, fi) =>
+        plans.push({
+          input: {
+            items: f.items.map((o) => ({ id: o.id, type: o.type, text: clip(o.text, 300) })),
+          },
+          toOps: (out) => {
+            const bb = bounds(f.all)!;
+            return {
+              // one flow: beside it (as before). several: under each flow, so notes never overlap the next one
+              ops: planSummary(
+                out as SummaryOutput,
+                objs.filter((o) => o.ai !== 'summary'),
+                `summary${fi}`,
+                perFlow.length > 1 ? { x: bb.minX, y: bb.maxY + 60 } : undefined,
+              ),
+              info: { summary: out },
+            };
+          },
+        }),
+      );
     }
 
-    const r = await runChain(d.chain, job.kind, input, accept, d.sleep);
-    const { ops, info } = toOps(r.output);
+    const engines = new Set<string>();
+    const skipped: string[] = [];
+    const ops: BatchOp[] = [];
+    const infos: Record<string, unknown>[] = [];
+    // a re-run replaces the previous AI frames / summary stickies instead of stacking new ones
+    if (job.kind === 'cluster' || job.kind === 'summary') ops.push(...removeAi(objs, job.kind));
+    for (const pl of plans) {
+      const res = await runChain(d.chain, job.kind, pl.input, pl.accept, d.sleep);
+      engines.add(res.engine);
+      skipped.push(...res.skipped);
+      const t = pl.toOps(res.output);
+      ops.push(...t.ops);
+      infos.push(t.info);
+    }
+    const r = { engine: [...engines].join('+'), skipped };
     // One transaction in the sync service; job.id makes a retry after a crash a no-op.
     const applied = await d.sync.apply(job.boardId, { jobId: job.id, ops });
+    const info: Record<string, unknown> =
+      infos.length === 1
+        ? infos[0]!
+        : job.kind === 'summary'
+          ? { summary: infos[0]?.summary, summaries: infos.map((i) => i.summary) }
+          : { clusters: infos.flatMap((i) => (i.clusters as unknown[]) ?? []) };
     await d.store.complete(job.id, {
       engine: r.engine,
       skipped: r.skipped,

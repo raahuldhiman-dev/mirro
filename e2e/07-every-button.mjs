@@ -260,8 +260,8 @@ export default async function run(page) {
   await done();
   const sum2 = (await rest()).filter((o) => o.ai === 'summary').length;
   check(
-    'Summarise board: adds one summary sticky, second run replaces it',
-    sum === 1 && sum2 === 1,
+    'Summarise board: one sticky per flow, second run replaces them',
+    sum >= 1 && sum2 === sum,
     `${sum}, ${sum2}`,
   );
   await page.getByRole('button', { name: 'AI', exact: true }).click();

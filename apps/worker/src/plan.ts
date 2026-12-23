@@ -40,7 +40,11 @@ export function sanitizeClusters(out: ClusterOutput, validIds: Set<string>): Clu
   return { clusters };
 }
 
-export function planCluster(stickies: (Box & { id: string })[], out: ClusterOutput): BatchOp[] {
+export function planCluster(
+  stickies: (Box & { id: string })[],
+  out: ClusterOutput,
+  keyPrefix = 'f',
+): BatchOp[] {
   const byId = new Map(stickies.map((s) => [s.id, s]));
   const clean = sanitizeClusters(out, new Set(byId.keys()));
   const b = bounds(stickies)!;
@@ -63,7 +67,7 @@ export function planCluster(stickies: (Box & { id: string })[], out: ClusterOutp
     const color = PALETTE[i % PALETTE.length]!;
     ops.push({
       op: 'create',
-      key: `f${i}`,
+      key: `${keyPrefix}${i}`,
       type: 'frame',
       x: cx,
       y: cy,
@@ -195,17 +199,22 @@ export function summaryText(s: SummaryOutput): string {
     .slice(0, 6000);
 }
 
-export function planSummary(s: SummaryOutput, existing: Box[]): BatchOp[] {
+export function planSummary(
+  s: SummaryOutput,
+  existing: Box[],
+  key = 'summary',
+  at?: { x: number; y: number },
+): BatchOp[] {
   const text = summaryText(s);
   const b = bounds(existing);
   const lines = text.split('\n').length;
   return [
     {
       op: 'create',
-      key: 'summary',
+      key,
       type: 'sticky',
-      x: b ? b.maxX + 120 : 0,
-      y: b ? b.minY : 0,
+      x: at?.x ?? (b ? b.maxX + 120 : 0),
+      y: at?.y ?? (b ? b.minY : 0),
       w: 380,
       h: Math.min(900, 60 + lines * 22),
       text,
@@ -213,4 +222,60 @@ export function planSummary(s: SummaryOutput, existing: Box[]): BatchOp[] {
       ai: 'summary',
     },
   ];
+}
+
+/**
+ * Splits a board into separate "flows": objects joined by a connector, or sitting close together
+ * (gap < 80px), form one flow. Two diagrams or two piles of notes far apart come out as two flows.
+ * Connectors themselves are not members; they only link the shapes they join.
+ */
+export function splitFlows<
+  T extends Box & { id: string; type: string; from?: string; to?: string },
+>(objs: T[]): T[][] {
+  const nodes = objs.filter((o) => o.type !== 'connector');
+  const parent = new Map(nodes.map((o) => [o.id, o.id]));
+  const find = (a: string): string => {
+    while (parent.get(a) !== a) {
+      parent.set(a, parent.get(parent.get(a)!)!);
+      a = parent.get(a)!;
+    }
+    return a;
+  };
+  const union = (a: string, b: string) => {
+    if (parent.has(a) && parent.has(b)) parent.set(find(a), find(b));
+  };
+  for (const c of objs) if (c.type === 'connector' && c.from && c.to) union(c.from, c.to);
+  const GAP = 80;
+  for (let i = 0; i < nodes.length; i++)
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i]!;
+      const b = nodes[j]!;
+      if (
+        a.x < b.x + b.w + GAP &&
+        b.x < a.x + a.w + GAP &&
+        a.y < b.y + b.h + GAP &&
+        b.y < a.y + a.h + GAP
+      )
+        union(a.id, b.id);
+    }
+  const groups = new Map<string, T[]>();
+  for (const o of nodes) {
+    const r = find(o.id);
+    groups.set(r, [...(groups.get(r) ?? []), o]);
+  }
+  // left to right, so results read in board order
+  return [...groups.values()].sort(
+    (g1, g2) => Math.min(...g1.map((o) => o.x)) - Math.min(...g2.map((o) => o.x)),
+  );
+}
+
+/**
+ * Flows with fewer than `min` useful items (a lone note, a stray shape) are not worth a result of
+ * their own: they are pooled into one shared group, so loosely scattered notes still behave as a
+ * single board while real piles and diagrams get their own.
+ */
+export function poolSmallFlows<T>(flows: T[][], useful: (o: T) => boolean, min: number): T[][] {
+  const big = flows.filter((f) => f.filter(useful).length >= min);
+  const loose = flows.filter((f) => f.filter(useful).length < min).flat();
+  return loose.some(useful) ? [...big, loose] : big;
 }

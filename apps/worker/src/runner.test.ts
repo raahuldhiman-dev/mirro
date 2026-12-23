@@ -331,3 +331,47 @@ describe('diagram styling', () => {
     expect((by('Save').y + by('Error').y) / 2).toBeCloseTo(by('Valid?').y, 0);
   });
 });
+
+describe('boards with more than one flow', () => {
+  const place = (t: ReturnType<typeof setup>, texts: string[], x0: number) =>
+    texts.forEach((text, i) =>
+      createObject(t.doc, {
+        type: 'sticky',
+        x: x0 + (i % 2) * 180,
+        y: Math.floor(i / 2) * 140,
+        w: 160,
+        h: 120,
+        text,
+      }),
+    );
+
+  it('summary writes one sticky per flow, under that flow', async () => {
+    const t = setup();
+    place(t, SIX.slice(0, 3), 0);
+    place(t, SIX.slice(3), 2000);
+    await t.enqueue('summary');
+    await runOnce(t.deps());
+    const sums = t.objs().filter((o) => o.ai === 'summary');
+    expect(sums).toHaveLength(2);
+    expect(Math.abs(sums[0]!.x - sums[1]!.x)).toBeGreaterThan(1500);
+    // re-run replaces, never stacks
+    await t.enqueue('summary');
+    await runOnce(t.deps());
+    expect(t.objs().filter((o) => o.ai === 'summary')).toHaveLength(2);
+  });
+
+  it('cluster groups each flow on its own, and stays stable on a re-run', async () => {
+    const t = setup();
+    place(t, SIX.slice(0, 3), 0);
+    place(t, SIX.slice(3), 2000);
+    await t.enqueue('cluster');
+    await runOnce(t.deps());
+    const frames = t.objs().filter((o) => o.ai === 'cluster');
+    expect(frames.length).toBeGreaterThanOrEqual(2);
+    expect(frames.some((f) => f.x < 1000) && frames.some((f) => f.x >= 1500)).toBe(true);
+    const n = frames.length;
+    await t.enqueue('cluster');
+    await runOnce(t.deps());
+    expect(t.objs().filter((o) => o.ai === 'cluster')).toHaveLength(n);
+  });
+});
