@@ -7,6 +7,7 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import {
   canWriteDoc,
+  batchBody,
   createObjectSchema,
   isDocName,
   patchObjectSchema,
@@ -14,7 +15,15 @@ import {
   type Role,
 } from '@mirro/shared';
 import type { DocManager, DocEntry } from './docs.js';
-import { BoardFullError, createObject, deleteObject, listObjects, patchObject } from './objects.js';
+import {
+  BatchConflictError,
+  BoardFullError,
+  applyBatch,
+  createObject,
+  deleteObject,
+  listObjects,
+  patchObject,
+} from './objects.js';
 import type { Authenticator } from './auth.js';
 
 const MSG_SYNC = 0;
@@ -67,9 +76,12 @@ export function createSyncServer(opts: ServerOptions) {
 
   /** /internal/boards/:id/objects[/:oid] - used by api (REST hooks) and worker (AI results). */
   async function handleInternal(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
-    const m = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/objects(?:\/([0-9a-zA-Z-]{1,64}))?$/.exec(
-      url.pathname,
-    );
+    const applyM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/apply$/.exec(url.pathname);
+    const m =
+      applyM ??
+      /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/objects(?:\/([0-9a-zA-Z-]{1,64}))?$/.exec(
+        url.pathname,
+      );
     if (!m) return void res.writeHead(404).end();
     const [, boardId, oid] = m as unknown as [string, string, string | undefined];
     const json = (status: number, body: unknown) => {
@@ -87,6 +99,17 @@ export function createSyncServer(opts: ServerOptions) {
       }
     }
     const { doc } = await opts.docs.get(boardId, 'content');
+    if (applyM) {
+      if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+      const parsed = batchBody.safeParse(body);
+      if (!parsed.success) return json(400, { error: 'validation', issues: parsed.error.issues });
+      try {
+        return json(200, applyBatch(doc, parsed.data));
+      } catch (e) {
+        if (e instanceof BatchConflictError) return json(409, { error: e.message });
+        throw e;
+      }
+    }
     if (req.method === 'GET' && !oid) return json(200, { objects: listObjects(doc) });
     if (req.method === 'POST' && !oid) {
       const parsed = createObjectSchema.safeParse(body);

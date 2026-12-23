@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { randomUUID } from 'node:crypto';
 import {
   MAX_OBJECTS_PER_BOARD,
+  type BatchBody,
   type CreateObjectInput,
   type PatchObjectInput,
 } from '@mirro/shared';
@@ -92,4 +93,65 @@ export function deleteObject(doc: Y.Doc, id: string): boolean {
   if (!map.has(id)) return false;
   doc.transact(() => map.delete(id), REST_ORIGIN);
   return true;
+}
+
+/** Origin of AI-applied changes, so they are attributable and distinguishable from user edits. */
+export const AI_ORIGIN = Symbol('ai');
+
+export class BatchConflictError extends Error {}
+
+export interface BatchResult {
+  applied: boolean;
+  ids: Record<string, string>;
+}
+
+/**
+ * Applies a worker-computed plan in ONE transaction. `jobId` is recorded inside the doc
+ * itself, in the same transaction, so a retry after a crash can never apply the plan twice
+ * (and the marker is persisted and replicated like any other CRDT data).
+ */
+export function applyBatch(doc: Y.Doc, body: BatchBody): BatchResult {
+  const marks = doc.getMap('aijobs');
+  if (marks.has(body.jobId)) return { applied: false, ids: {} };
+  const map = objects(doc);
+  const creates = body.ops.filter((o) => o.op === 'create').length;
+  if (map.size + creates > MAX_OBJECTS_PER_BOARD) throw new BatchConflictError('board object limit');
+
+  const ids: Record<string, string> = {};
+  doc.transact(() => {
+    let z = 0;
+    map.forEach((m) => {
+      const mz = m.get('z');
+      if (typeof mz === 'number' && mz > z) z = mz;
+    });
+    for (const op of body.ops) if (op.op === 'create') ids[op.key] = randomUUID();
+    const resolve = (ref?: string) => (ref?.startsWith('$') ? ids[ref.slice(1)] : ref);
+
+    for (const op of body.ops) {
+      if (op.op === 'create') {
+        const obj = new Y.Map<unknown>();
+        map.set(ids[op.key]!, obj);
+        obj.set('type', op.type);
+        obj.set('z', ++z);
+        obj.set('x', op.x);
+        obj.set('y', op.y);
+        obj.set('w', op.w ?? 170);
+        obj.set('h', op.h ?? 120);
+        if (op.color) obj.set('color', op.color);
+        const from = resolve(op.from);
+        const to = resolve(op.to);
+        if (from) obj.set('from', from);
+        if (to) obj.set('to', to);
+        setText(obj, op.text ?? '');
+      } else {
+        const obj = map.get(op.id);
+        if (!obj) continue; // deleted since the worker read the board: skip, do not fail
+        for (const k of ['x', 'y', 'w', 'h', 'color'] as const) {
+          if (op[k] !== undefined) obj.set(k, op[k]);
+        }
+      }
+    }
+    marks.set(body.jobId, true);
+  }, AI_ORIGIN);
+  return { applied: true, ids };
 }

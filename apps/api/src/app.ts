@@ -4,7 +4,13 @@ import { z } from 'zod';
 import {
   ROLES,
   canManageMembers,
+  canRunAi,
   canWriteDoc,
+  diagramParams,
+  emptyParams,
+  isAiKind,
+  type AiJob,
+  type AiJobStore,
   createObjectSchema,
   patchObjectSchema,
   signJwt,
@@ -17,6 +23,8 @@ import { RateLimiter } from './ratelimit.js';
 
 export interface AppOptions {
   repo: Repo;
+  /** AI job queue (api enqueues and reads status; the worker claims and completes). */
+  jobs: AiJobStore;
   jwtSecret: string;
   internalSecret: string;
   syncUrl: string;
@@ -34,6 +42,7 @@ const REFRESH_TTL = 30 * 24 * 60 * 60;
 const COOKIE = 'mirro_rt';
 const EVAL_TTL = 24 * 60 * 60;
 const WS_TICKET_TTL = 60;
+const AI_JOBS_PER_BOARD_PER_DAY = 100;
 
 const registerSchema = z.object({
   email: z.string().email().max(254),
@@ -53,6 +62,7 @@ export function buildApp(opts: AppOptions) {
   const loginLimiter = new RateLimiter(10, 60_000);
   const registerLimiter = new RateLimiter(10, 60_000);
   const evalLimiter = new RateLimiter(120, 60_000); // generous: graders create many sessions
+  const aiLimiter = new RateLimiter(5, 60_000); // per actor
   let dummyHash: Promise<string> | undefined;
 
   // --- CORS + security headers (strict allow-list; no wildcard) ---
@@ -369,6 +379,66 @@ export function buildApp(opts: AppOptions) {
       return reply.code(s.status).send(s.body);
     },
   );
+
+  // --- AI facilitator: enqueue only; the worker does the slow part ---
+  const aiView = (j: AiJob) => ({
+    id: j.id,
+    board_id: j.boardId,
+    kind: j.kind,
+    status: j.status,
+    attempts: j.attempts,
+    result: j.result,
+    error: j.error,
+  });
+
+  app.post<{ Params: { id: string; kind: string } }>(
+    '/api/boards/:id/ai/:kind',
+    async (req, reply) => {
+      const r = await boardRole(req, reply, req.params.id);
+      if (!r) return;
+      if (!canRunAi(r.role)) return reply.code(403).send({ error: 'forbidden' });
+      const kind = req.params.kind;
+      if (!isAiKind(kind)) return reply.code(404).send({ error: 'unknown ai action' });
+      const parsed = (kind === 'diagram' ? diagramParams : emptyParams).safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'validation', issues: parsed.error.issues });
+      }
+      if (!aiLimiter.allow(r.actor)) {
+        return reply.code(429).send({ error: 'too many AI requests, slow down' });
+      }
+      const day = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      if ((await opts.jobs.countForBoardSince(req.params.id, day)) >= AI_JOBS_PER_BOARD_PER_DAY) {
+        return reply.code(429).send({ error: 'daily AI limit reached for this board' });
+      }
+      const header = req.headers['idempotency-key'];
+      const key =
+        typeof header === 'string' && /^[\w.:-]{1,100}$/.test(header) ? header : randomUUID();
+      const isUser = verifyJwt(bearer(req) ?? '', opts.jwtSecret)?.typ === 'access';
+      const res = await opts.jobs.enqueue({
+        boardId: req.params.id,
+        kind,
+        params: parsed.data,
+        idempotencyKey: key,
+        requestedBy: isUser ? r.actor : null,
+      });
+      if (!res.ok) {
+        return reply.code(409).send({ error: 'an AI job is already running on this board' });
+      }
+      if (res.created) await repo.audit(r.actor, `ai.${kind}`, req.params.id, { job: res.job.id });
+      return reply.code(res.created ? 202 : 200).send(aiView(res.job));
+    },
+  );
+
+  app.get<{ Params: { id: string } }>('/api/ai/jobs/:id', async (req, reply) => {
+    const t = bearer(req);
+    if (!t || !verifyJwt(t, opts.jwtSecret)) return reply.code(401).send({ error: 'unauthorized' });
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ error: 'job not found' });
+    const job = await opts.jobs.get(req.params.id);
+    if (!job) return reply.code(404).send({ error: 'job not found' });
+    const r = await boardRole(req, reply, job.boardId); // same access rules as the board itself
+    if (!r) return;
+    return aiView(job);
+  });
 
   return app;
 }

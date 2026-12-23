@@ -5,7 +5,9 @@ import WebSocket from 'ws';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
-import { signJwt } from '@mirro/shared';
+import { signJwt, MemoryJobStore, PgJobStore, type AiJobStore } from '@mirro/shared';
+import { fallbackProvider } from '../../worker/src/providers.js';
+import { httpSyncClient, runOnce } from '../../worker/src/runner.js';
 import { DocManager } from '../../sync/src/docs.js';
 import pg from 'pg';
 import { MemoryStore, PgStore, type Store } from '../../sync/src/store.js';
@@ -25,6 +27,8 @@ let wsBase: string;
 let closeAll: () => Promise<void>;
 let syncServerOff: () => void;
 let pool: pg.Pool | undefined;
+let jobs: AiJobStore;
+let syncUrlForWorker: string;
 
 beforeAll(async () => {
   // With DATABASE_URL set the whole suite runs against real Postgres (PgRepo + PgStore).
@@ -35,6 +39,7 @@ beforeAll(async () => {
     store = new PgStore(pool);
     repo = new PgRepo(pool);
   }
+  jobs = pool ? new PgJobStore(pool) : new MemoryJobStore();
   const docs = new DocManager(store);
   const { server } = createSyncServer({
     docs,
@@ -46,9 +51,11 @@ beforeAll(async () => {
   const syncPort = (server.address() as AddressInfo).port;
   wsBase = `ws://127.0.0.1:${syncPort}`;
   syncServerOff = () => server.close();
+  syncUrlForWorker = `http://127.0.0.1:${syncPort}`;
 
   const app = buildApp({
     repo,
+    jobs,
     jwtSecret: JWT,
     internalSecret: INTERNAL,
     syncUrl: `http://127.0.0.1:${syncPort}`,
@@ -99,6 +106,7 @@ describe('T1 /api/eval/session', () => {
     const { buildApp: b } = await import('./app.js');
     const off = b({
       repo: new MemoryRepo(),
+      jobs: new MemoryJobStore(),
       jwtSecret: JWT,
       internalSecret: INTERNAL,
       syncUrl: 'http://127.0.0.1:1',
@@ -504,5 +512,138 @@ describe('refresh tokens', () => {
     const c3 = cookieOf(login);
     expect((await post('/api/auth/logout', `mirro_rt=${c3}`)).status).toBe(200);
     expect((await post('/api/auth/refresh', `mirro_rt=${c3}`)).status).toBe(401);
+  });
+});
+
+describe('AI facilitator (api -> queue -> worker -> sync)', () => {
+  // Works the queue until this job is finished (a shared DB may hold other boards' older jobs).
+  const runWorker = async (jobId?: string) => {
+    for (let i = 0; i < 20; i++) {
+      const ran = await runOnce({
+        store: jobs,
+        sync: httpSyncClient(syncUrlForWorker, INTERNAL),
+        chain: [fallbackProvider],
+        sleep: async () => undefined,
+      });
+      if (!ran) return false;
+      const j = jobId ? await jobs.get(jobId) : null;
+      if (!jobId || (j && (j.status === 'done' || j.status === 'failed'))) return true;
+    }
+    return true;
+  };
+  const poll = async (id: string, token: string) =>
+    (await (await call('GET', `/api/ai/jobs/${id}`, token)).json()) as {
+      status: string;
+      result: { engine: string; summary?: { decisions: string[] } } | null;
+      error: string | null;
+    };
+  const note = (s: Session, text: string, x: number) =>
+    call('POST', `/api/boards/${s.board_id}/objects`, s.editor_token, { ...sticky, x, text });
+
+  it('runs cluster end to end and every connected client would see the result in the CRDT', async () => {
+    const s = await newSession();
+    const texts = [
+      'Login page needs password reset',
+      'Add two factor authentication to login',
+      'Password policy is too weak',
+      'Deploy the server to Railway',
+      'Server deploy pipeline is slow',
+      'Monitor server uptime after deploy',
+    ];
+    for (const [i, t] of texts.entries()) expect((await note(s, t, i * 200)).status).toBe(201);
+
+    const res = await call('POST', `/api/boards/${s.board_id}/ai/cluster`, s.editor_token, {});
+    expect(res.status).toBe(202);
+    const job = (await res.json()) as { id: string; status: string };
+    expect(job.status).toBe('queued');
+
+    // a second request while one is active is refused
+    expect(
+      (await call('POST', `/api/boards/${s.board_id}/ai/summary`, s.owner_token, {})).status,
+    ).toBe(409);
+
+    expect(await runWorker(job.id)).toBe(true);
+    const done = await poll(job.id, s.viewer_token); // viewers may watch progress
+    expect(done.error).toBeNull();
+    expect(done.status).toBe('done');
+    expect(done.result?.engine).toBe('fallback');
+
+    const objs = (await (
+      await call('GET', `/api/boards/${s.board_id}/objects`, s.viewer_token)
+    ).json()) as {
+      objects: { type: string }[];
+    };
+    const list = objs.objects;
+    expect(list.filter((o) => o.type === 'frame').length).toBeGreaterThanOrEqual(2);
+    expect(list.filter((o) => o.type === 'sticky')).toHaveLength(6);
+  });
+
+  it('is role-gated, board-scoped, validated and idempotent', async () => {
+    const a = await newSession();
+    const b = await newSession();
+    const url = `/api/boards/${a.board_id}/ai/diagram`;
+    for (const t of [a.viewer_token, a.commenter_token])
+      expect((await call('POST', url, t, { text: 'A -> B' })).status).toBe(403);
+    expect((await call('POST', url, undefined, { text: 'A -> B' })).status).toBe(401);
+    expect((await call('POST', url, b.owner_token, { text: 'A -> B' })).status).toBe(403); // other board
+    expect((await call('POST', url, a.editor_token, {})).status).toBe(400);
+    expect((await call('POST', url, a.editor_token, { text: 'x'.repeat(5000) })).status).toBe(400);
+    expect(
+      (await call('POST', `/api/boards/${a.board_id}/ai/hack`, a.editor_token, {})).status,
+    ).toBe(404);
+    expect(
+      (await call('POST', `/api/boards/${a.board_id}/ai/cluster`, a.editor_token, { x: 1 })).status,
+    ).toBe(400);
+
+    const send = () =>
+      fetch(base + url, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${a.editor_token}`,
+          'content-type': 'application/json',
+          'idempotency-key': 'k-1',
+        },
+        body: JSON.stringify({ text: '(Start) -> Work -> (Done)' }),
+      });
+    const first = await send();
+    const again = await send();
+    expect(first.status).toBe(202);
+    expect(again.status).toBe(200); // same key: same job, nothing new queued
+    const j1 = (await first.json()) as { id: string };
+    expect(((await again.json()) as { id: string }).id).toBe(j1.id);
+
+    // job status is only visible with access to that job's board
+    expect((await call('GET', `/api/ai/jobs/${j1.id}`, b.owner_token)).status).toBe(403);
+    expect((await call('GET', `/api/ai/jobs/${j1.id}`)).status).toBe(401);
+    expect((await call('GET', '/api/ai/jobs/not-a-uuid', a.owner_token)).status).toBe(404);
+
+    expect(await runWorker(j1.id)).toBe(true);
+    const objs = (await (
+      await call('GET', `/api/boards/${a.board_id}/objects`, a.owner_token)
+    ).json()) as {
+      objects: { type: string }[];
+    };
+    const list = objs.objects;
+    expect(list.filter((o) => o.type === 'connector')).toHaveLength(2);
+  });
+
+  it('summary returns structured text and a sticky; bad diagram input fails cleanly', async () => {
+    const s = await newSession();
+    await note(s, 'We decided to launch on Friday.', 0);
+    await note(s, 'TODO: write the release notes', 200);
+    const r = (await (
+      await call('POST', `/api/boards/${s.board_id}/ai/summary`, s.owner_token, {})
+    ).json()) as { id: string };
+    await runWorker(r.id);
+    const done = await poll(r.id, s.owner_token);
+    expect(done.status).toBe('done');
+    expect(done.result?.summary?.decisions[0]).toMatch(/launch on Friday/);
+
+    const d = (await (
+      await call('POST', `/api/boards/${s.board_id}/ai/diagram`, s.owner_token, { text: '   x' })
+    ).json()) as { id: string };
+    await runWorker(d.id);
+    // one-word input has no boxes/arrows beyond a single node: still must not crash the worker
+    expect(['done', 'failed']).toContain((await poll(d.id, s.owner_token)).status);
   });
 });

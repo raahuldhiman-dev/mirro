@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { buildApp } from './app.js';
+import { MemoryJobStore, PgJobStore } from '@mirro/shared';
 import { MemoryRepo, PgRepo, type Repo } from './repo.js';
 
 const need = (name: string, min: number) => {
@@ -26,6 +27,7 @@ if (process.env.DATABASE_URL) {
 
 const app = buildApp({
   repo,
+  jobs: pool ? new PgJobStore(pool) : new MemoryJobStore(),
   jwtSecret,
   internalSecret,
   syncUrl,

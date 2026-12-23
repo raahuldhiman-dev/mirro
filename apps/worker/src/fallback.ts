@@ -1,0 +1,226 @@
+import type { ClusterOutput, DiagramOutput, SummaryOutput } from '@mirro/shared';
+import { MAX_DIAGRAM_NODES } from '@mirro/shared';
+
+/** A job that can never succeed however often it is retried (bad input, empty board...). */
+export class NonRetryableError extends Error {}
+
+/**
+ * Deterministic, offline engines. They are the last link of the provider chain, so every AI
+ * feature still works with no API key, during a provider outage, or when the free tier is
+ * exhausted. Same input -> same output (no randomness), which also makes them testable.
+ */
+
+const STOP = new Set(
+  `the and for are but not you all can had her was one our out has have this that with from they will
+   what when your said each which their there about would these other into than then them some could
+   make like just over also been more very should need want use using used get got its how why who
+   where does did done doing any may might must shall let per via etc`.split(/\s+/),
+);
+
+export function tokenize(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z0-9\u00c0-\u024f]+/g) ?? [])
+    .map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .filter((w) => w.length >= 3 && !STOP.has(w));
+}
+
+type Vec = Map<string, number>;
+const norm = (v: Vec) => {
+  let s = 0;
+  for (const x of v.values()) s += x * x;
+  const n = Math.sqrt(s) || 1;
+  for (const [k, x] of v) v.set(k, x / n);
+  return v;
+};
+const dot = (a: Vec, b: Vec) => {
+  let s = 0;
+  const [small, big] = a.size < b.size ? [a, b] : [b, a];
+  for (const [k, x] of small) s += x * (big.get(k) ?? 0);
+  return s;
+};
+
+/** TF-IDF + a small deterministic k-means on cosine similarity. */
+export function clusterStickies(items: { id: string; text: string }[]): ClusterOutput {
+  const sorted = [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
+  if (sorted.length === 0) throw new NonRetryableError('No sticky notes to cluster');
+  if (sorted.length === 1)
+    return { clusters: [{ label: shortLabel(sorted[0]!.text), stickyIds: [sorted[0]!.id] }] };
+
+  const docs = sorted.map((s) => tokenize(s.text));
+  const df = new Map<string, number>();
+  for (const d of docs) for (const t of new Set(d)) df.set(t, (df.get(t) ?? 0) + 1);
+  const n = sorted.length;
+  const vecs = docs.map((d) => {
+    const tf = new Map<string, number>();
+    for (const t of d) tf.set(t, (tf.get(t) ?? 0) + 1);
+    const v: Vec = new Map();
+    for (const [t, c] of tf) v.set(t, c * (Math.log((n + 1) / ((df.get(t) ?? 0) + 1)) + 1));
+    return norm(v);
+  });
+
+  const withTerms = vecs.map((v, i) => (v.size ? i : -1)).filter((i) => i >= 0);
+  const empty = vecs.map((v, i) => (v.size ? -1 : i)).filter((i) => i >= 0);
+  const k = Math.min(Math.max(2, Math.round(Math.sqrt(withTerms.length))), 8, withTerms.length);
+
+  const groups: number[][] = [];
+  const labels: string[] = [];
+  if (withTerms.length) {
+    // farthest-first initialisation: deterministic and spreads the seeds out
+    const seeds = [withTerms[0]!];
+    while (seeds.length < k) {
+      let best = -1;
+      let bestD = -1;
+      for (const i of withTerms) {
+        if (seeds.includes(i)) continue;
+        const d = 1 - Math.max(...seeds.map((s) => dot(vecs[i]!, vecs[s]!)));
+        if (d > bestD + 1e-12) {
+          bestD = d;
+          best = i;
+        }
+      }
+      if (best < 0) break;
+      seeds.push(best);
+    }
+    let centroids = seeds.map((s) => new Map(vecs[s]!));
+    let assign = new Array<number>(vecs.length).fill(-1);
+    for (let iter = 0; iter < 15; iter++) {
+      const next = vecs.map((v) => {
+        if (!v.size) return -1;
+        let best = 0;
+        let bestS = -1;
+        centroids.forEach((c, ci) => {
+          const s = dot(v, c);
+          if (s > bestS + 1e-12) {
+            bestS = s;
+            best = ci;
+          }
+        });
+        return best;
+      });
+      const changed = next.some((a, i) => a !== assign[i]);
+      assign = next;
+      if (!changed) break;
+      centroids = centroids.map((_, ci) => {
+        const sum: Vec = new Map();
+        vecs.forEach((v, i) => {
+          if (assign[i] !== ci) return;
+          for (const [t, x] of v) sum.set(t, (sum.get(t) ?? 0) + x);
+        });
+        return norm(sum);
+      });
+    }
+    centroids.forEach((c, ci) => {
+      const members = assign.map((a, i) => (a === ci ? i : -1)).filter((i) => i >= 0);
+      if (!members.length) return;
+      const top = [...c.entries()]
+        .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+        .slice(0, 2)
+        .map(([t]) => cap(t));
+      groups.push(members);
+      labels.push(top.join(' · ') || `Group ${groups.length}`);
+    });
+  }
+  const out = groups.map((g, gi) => ({
+    label: labels[gi]!,
+    stickyIds: g.map((i) => sorted[i]!.id),
+  }));
+  if (empty.length) out.push({ label: 'Other', stickyIds: empty.map((i) => sorted[i]!.id) });
+  out.sort((a, b) => b.stickyIds.length - a.stickyIds.length || (a.label < b.label ? -1 : 1));
+  return { clusters: out };
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const shortLabel = (t: string) =>
+  cap(tokenize(t).slice(0, 2).join(' ') || t.trim().slice(0, 30) || 'Notes');
+
+const ARROW = /\s*(?:-\[([^\]]+)\]->|-{1,2}>|={1,2}>|→|⇒)\s*/;
+
+function cleanNode(raw: string): { label: string; kind: 'rect' | 'ellipse' } | null {
+  let t = raw.replace(/^[\s\-*•\d.)]+/, '').trim();
+  if (!t) return null;
+  let kind: 'rect' | 'ellipse' = 'rect';
+  const paren = /^\((.*)\)$/.exec(t);
+  if (paren) {
+    t = paren[1]!.trim();
+    kind = 'ellipse';
+  }
+  if (!t) return null;
+  if (/^(start|begin|end|finish|stop)$/i.test(t)) kind = 'ellipse';
+  return { label: t.slice(0, 80), kind };
+}
+
+/** "A -> B -> C", "A -[yes]-> B", one step per line, "(Start)" for terminators. */
+export function parseDiagram(text: string): DiagramOutput {
+  const lines = text
+    .split(/\r?\n|;/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const nodes = new Map<string, { key: string; label: string; kind: 'rect' | 'ellipse' }>();
+  const edges: { from: string; to: string; label?: string }[] = [];
+  const add = (raw: string) => {
+    const c = cleanNode(raw);
+    if (!c) return null;
+    const key = c.label.toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
+    if (!nodes.has(key)) {
+      if (nodes.size >= MAX_DIAGRAM_NODES)
+        throw new NonRetryableError(`Too many boxes (max ${MAX_DIAGRAM_NODES})`);
+      nodes.set(key, { key, label: c.label, kind: c.kind });
+    }
+    return key;
+  };
+  const anyArrow = lines.some((l) => ARROW.test(l));
+  let prevPlain: string | null = null;
+  for (const line of lines) {
+    if (ARROW.test(line)) {
+      const parts = line.split(ARROW); // [node, label|undefined, node, label|undefined, node...]
+      let prev: string | null = null;
+      for (let i = 0; i < parts.length; i += 2) {
+        const key = add(parts[i] ?? '');
+        if (key && prev)
+          edges.push({ from: prev, to: key, label: parts[i - 1]?.trim() || undefined });
+        if (key) prev = key;
+      }
+    } else {
+      const key = add(line);
+      // no arrows anywhere: a list of steps becomes a chain
+      if (key && !anyArrow && prevPlain) edges.push({ from: prevPlain, to: key });
+      if (key) prevPlain = key;
+    }
+  }
+  if (!nodes.size) throw new NonRetryableError('Could not find any boxes in that text');
+  const seen = new Set<string>();
+  const uniq = edges.filter((e) => {
+    const id = `${e.from}>${e.to}`;
+    if (e.from === e.to || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  return { nodes: [...nodes.values()], edges: uniq };
+}
+
+/** Extractive summary: rule-based buckets plus the fallback clustering for themes. */
+export function summarize(items: { id: string; type: string; text: string }[]): SummaryOutput {
+  const texts = items.map((i) => ({ ...i, text: i.text.trim() })).filter((i) => i.text);
+  if (!texts.length) throw new NonRetryableError('The board has no text to summarise');
+  const sentences = texts
+    .flatMap((t) => t.text.split(/(?<=[.!?])\s+|\n+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const pick = (re: RegExp) =>
+    [...new Set(sentences.filter((s) => re.test(s)))].slice(0, 8).map((s) => s.slice(0, 200));
+  const stickies = texts.filter((t) => t.type === 'sticky');
+  let themes: string[] = [];
+  if (stickies.length >= 2) {
+    themes = clusterStickies(stickies)
+      .clusters.filter((c) => c.label !== 'Other')
+      .slice(0, 6)
+      .map((c) => `${c.label} (${c.stickyIds.length} notes)`);
+  }
+  return {
+    title: `Board summary: ${texts.length} text item${texts.length === 1 ? '' : 's'}`,
+    themes,
+    decisions: pick(/\b(decid|agree|chose|choose|approved|will go with|settled)/i),
+    actions: pick(
+      /\b(todo|to-do|action|should|must|need to|needs to|follow up|assign|will\b|@\w+)/i,
+    ),
+    open_questions: pick(/\?/),
+  };
+}
