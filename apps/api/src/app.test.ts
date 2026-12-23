@@ -713,6 +713,14 @@ describe('sharing a board', () => {
     const url = `/api/boards/${board.id}/members`;
     const objUrl = `/api/boards/${board.id}/objects`;
 
+    const listed = async () =>
+      (
+        (await (await call('GET', `/api/workspaces/${ws.id}/boards`, owner.token)).json()) as {
+          boards: { shared_count: number }[];
+        }
+      ).boards[0]!.shared_count;
+    expect(await listed()).toBe(0);
+
     // before sharing: no access, not listed
     expect((await call('GET', objUrl, guest.token)).status).toBe(403);
     expect(
@@ -757,6 +765,8 @@ describe('sharing a board', () => {
         (await (await call('GET', url, owner.token)).json()) as { members: { email: string }[] }
       ).members.map((m) => m.email),
     ).toEqual([guest.email]);
+
+    expect(await listed()).toBe(1);
 
     // promote to editor: can now write
     expect(

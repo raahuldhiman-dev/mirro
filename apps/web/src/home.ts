@@ -114,6 +114,7 @@ interface Workspace {
 interface BoardRow {
   id: string;
   title: string;
+  shared_count?: number;
 }
 
 export async function showHome(root: HTMLElement, userName: string, a: HomeActions) {
@@ -163,7 +164,18 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
         el(
           'li',
           {},
-          el('button', { class: 'board-link', onclick: () => a.openBoard(b.id) }, b.title),
+          el(
+            'button',
+            { class: 'board-link', onclick: () => a.openBoard(b.id) },
+            b.title,
+            b.shared_count
+              ? el(
+                  'span',
+                  { class: 'role-tag plain' },
+                  `Shared with ${b.shared_count} ${b.shared_count === 1 ? 'person' : 'people'}`,
+                )
+              : el('span', { class: 'by' }, 'Private'),
+          ),
         ),
       );
     }

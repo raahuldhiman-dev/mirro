@@ -16,6 +16,8 @@ export interface Board {
   id: string;
   workspace_id: string;
   title: string;
+  /** How many people were given explicit access to this board (listBoards only). */
+  shared_count?: number;
 }
 
 /** Everything the api needs from the database. Memory impl for tests, Pg impl for real. */
@@ -93,7 +95,12 @@ export class MemoryRepo implements Repo {
   async listBoards(wid: string) {
     return [...this.boards.values()]
       .filter((b) => b.workspace_id === wid)
-      .map(({ id, workspace_id, title }) => ({ id, workspace_id, title }));
+      .map(({ id, workspace_id, title, members }) => ({
+        id,
+        workspace_id,
+        title,
+        shared_count: members.size,
+      }));
   }
   async boardRole(userId: string, boardId: string) {
     const b = this.boards.get(boardId);
@@ -250,7 +257,9 @@ export class PgRepo implements Repo {
   }
   async listBoards(wid: string) {
     const r = await this.pool.query(
-      'SELECT id, workspace_id, title FROM boards WHERE workspace_id = $1 AND NOT is_eval ORDER BY created_at',
+      `SELECT b.id, b.workspace_id, b.title,
+              (SELECT count(*)::int FROM board_members bm WHERE bm.board_id = b.id) AS shared_count
+       FROM boards b WHERE b.workspace_id = $1 AND NOT b.is_eval ORDER BY b.created_at`,
       [wid],
     );
     return r.rows;
