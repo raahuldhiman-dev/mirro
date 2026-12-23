@@ -2,7 +2,7 @@
 
 Realtime collaborative whiteboard with an AI facilitator. Infinite canvas, conflict-free multi-user editing (Yjs CRDT), offline merge, role-based access, and an async AI worker (cluster stickies, text → diagram, summarise).
 
-> Status: **Day 4 of build.** Sync, persistence, API, eval test hooks and the web canvas (pan/zoom, six object types, connectors, frames, comments, cursors, undo, offline merge) work and are tested locally. **Not deployed yet. The AI worker is not built.** See the feature table.
+> Status: **feature complete, not yet deployed.** Sync, persistence, API, eval test hooks, the web canvas (pan/zoom, six object types, connectors, frames, comments, cursors, undo, offline merge) and the AI facilitator (cluster, text to diagram, summarise) work and are tested locally. Deployment steps: `docs/07-deploy.md`. Design: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Services
 
@@ -11,7 +11,7 @@ Realtime collaborative whiteboard with an AI facilitator. Infinite canvas, confl
 | web     | `apps/web`        | Vanilla TypeScript + Canvas 2D client (Vite), own Yjs provider, IndexedDB replica       |
 | api     | `apps/api`        | Fastify: auth, workspaces, boards, members, ws-tickets, object REST + eval test hooks   |
 | sync    | `apps/sync`       | Yjs WebSocket server, one live doc per board, snapshot + incremental-update persistence |
-| worker  | `apps/worker`     | Async AI jobs (stub: `/healthz`)                                                        |
+| worker  | `apps/worker`     | Async AI jobs: Postgres queue, provider chain (Groq, Claude, built-in fallback)         |
 | shared  | `packages/shared` | Roles/permissions, zod schemas and the JWT helper used by every service                 |
 
 ## Setup
@@ -23,10 +23,12 @@ npm install
 npm run migrate               # apply db/migrations
 npm run dev:sync              # sync server on :4001
 npm run dev -w @mirro/api     # api on :4000 (needs sync running)
+npm run dev -w @mirro/worker  # AI worker (works with no API key: built-in engines)
 npm run dev -w @mirro/web     # web on :5173
 npm test                      # unit + contract + websocket tests
 npm run lint && npm run typecheck
 node scripts/load-hooks.mjs http://localhost:4000 50 5   # concurrency check of the eval hooks; also run it against the live URL
+npm run smoke -- http://localhost:4000 http://localhost:4001   # 18 end-to-end checks incl. WebSocket and an AI job; run against the live URLs too
 ```
 
 With `DATABASE_URL` set, `npm test` runs the API contract suite against real Postgres; without it, against in-memory stores.
@@ -56,8 +58,9 @@ Keyboard: `V` select, `N` sticky, `R` rectangle, `E` ellipse, `T` text, `C` conn
 | Offline merge (IndexedDB replica + state-vector sync on reconnect)                                  | done, browser-tested incl. a real server outage. Reloading the page while offline is NOT supported (no service worker) |
 | Remote cursors, presence, undo/redo (own edits only), comments panel                                | done, browser-tested                                                                                                   |
 | Sharing UI (invite by email)                                                                        | API exists (`/api/boards/:id/members`), no UI                                                                          |
-| AI worker (cluster, diagram, summary)                                                               | not started                                                                                                            |
-| Deployment                                                                                          | Dockerfile smoke-tested, runbook in `docs/07-deploy.md`; hosting accounts not created yet                              |
+| AI facilitator: cluster stickies, text to diagram, summarise (async worker, queue, retries)         | done, tested (unit, integration api+sync+worker, browser). Works with no key; Groq / Claude optional via `AI_PROVIDER` |
+| Security headers, CSP for the web app, fuzz test for the sync server                                | done, tested                                                                                                           |
+| Deployment                                                                                          | Dockerfile smoke-tested, runbook in `docs/07-deploy.md`; live URL goes here once deployed                              |
 
 ## Test logins
 
@@ -65,13 +68,14 @@ There are no fixed passwords. Use the eval hook: `POST /api/eval/session` return
 
 ## AI usage log
 
-| Date   | Tool        | Used for                                                                                    | What I checked / changed                                                                                                                                           |
-| ------ | ----------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 21 Dec | Claude Code | Requirements breakdown, plan, scaffold, sync server + tests                                 | Reviewing each module as written; docs in `docs/`                                                                                                                  |
-| 22 Dec | Claude Code | API service, JWT helper, REST→CRDT object endpoints, contract tests, Dockerfile             | Its tests caught a real bug (PATCH reset w/h/text through zod defaults), fixed in `packages/shared/src/objects.ts`                                                 |
-| 23 Dec | Claude Code | Web canvas, own Yjs provider, offline, comments, cursors, undo; headless-browser QA scripts | Browser tests found a presence bug after reconnect (awareness clock) and a use-before-define risk; fixed. A test hook (`window.__mirro`) exists in dev builds only |
+| Date   | Tool        | Used for                                                                                                                         | What I checked / changed                                                                                                                                                                                                      |
+| ------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 21 Dec | Claude Code | Requirements breakdown, plan, scaffold, sync server + tests                                                                      | Reviewing each module as written; docs in `docs/`                                                                                                                                                                             |
+| 22 Dec | Claude Code | API service, JWT helper, REST→CRDT object endpoints, contract tests, Dockerfile                                                  | Its tests caught a real bug (PATCH reset w/h/text through zod defaults), fixed in `packages/shared/src/objects.ts`                                                                                                            |
+| 23 Dec | Claude Code | Web canvas, own Yjs provider, offline, comments, cursors, undo; headless-browser QA scripts                                      | Browser tests found a presence bug after reconnect (awareness clock) and a use-before-define risk; fixed. A test hook (`window.__mirro`) exists in dev builds only                                                            |
+| 24 Dec | Claude Code | AI worker (queue, provider chain, fallback engines, atomic apply), AI panel, security pass, e2e + smoke scripts, ARCHITECTURE.md | Tests caught: cluster count too low for 9 notes (fixed the heuristic); stale jobs in a shared DB made a test flaky (test now drains until its own job completes). Reviewed the prompt-injection and idempotency paths by hand |
 
 ## Docs
 
 Planning and design are in [`docs/`](docs/): requirements, plan v1, gap analysis, plan v2, security, SDLC/testing, deploy runbook.
-`ARCHITECTURE.md` is written once the services are deployed.
+[`ARCHITECTURE.md`](ARCHITECTURE.md) is the design overview; `docs/walkthrough-notes.md` and `docs/08-submission-summary.md` are for the review.

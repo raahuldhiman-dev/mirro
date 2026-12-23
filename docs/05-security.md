@@ -41,6 +41,15 @@ Browser ↔ api/sync (untrusted). api/worker ↔ sync (internal, shared secret).
 3. Review checklist per change (even solo): authz path covered? input validated? new secret? logging safe?
 4. Before submit: run the checklist in `06-sdlc-testing.md`, rotate every secret that touched a terminal/chat, confirm `git log -p | gitleaks`.
 
+## Implementation notes (where reality differs from the plan above)
+
+- SEC1: **scrypt** (Node built-in) instead of argon2id, with a dummy hash for unknown emails.
+- SEC2: the refresh cookie is `SameSite=None; Secure` in production (web and api are different sites), so refresh/logout also check the Origin allow-list. Reuse of a rotated token revokes the whole family.
+- SEC6: the web client is vanilla TS (no React); CSP is in `apps/web/public/_headers`, `style-src 'self'` works because styles are set through the CSSOM.
+- SEC9: fuzz test in `apps/sync/src/server.test.ts` (random frames, oversize frame).
+- SEC14: the host cannot filter paths, so `/internal/*` stays reachable on the public sync host and is protected only by `INTERNAL_SECRET`; tested to return 401 without it.
+- SEC10/11: covered by `apps/worker/src/providers.test.ts`, `runner.test.ts` and the AI section of `apps/api/src/app.test.ts`.
+
 ## Residual risks (documented honestly in ARCHITECTURE.md)
 
 Single sync instance; eval endpoint intentionally public by contract; HS256 shared secret (acceptable at this scale); no email verification; no MFA.
