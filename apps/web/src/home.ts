@@ -136,6 +136,7 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
       []) as BoardRow[];
     const shared = ((await authed('GET', '/api/boards/shared')).boards ?? []) as (BoardRow & {
       role: string;
+      owner: string;
     })[];
     clear(sharedList);
     sharedTitle.classList.toggle('hidden', !shared.length);
@@ -149,6 +150,7 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
             { class: 'board-link', onclick: () => a.openBoard(b.id) },
             b.title,
             el('span', { class: 'role-tag' }, b.role),
+            b.owner ? el('span', { class: 'by' }, `shared by ${b.owner}`) : null,
           ),
         ),
       );

@@ -744,7 +744,9 @@ describe('sharing a board', () => {
     const shared = (await (await call('GET', '/api/boards/shared', guest.token)).json()) as {
       boards: { id: string; role: string }[];
     };
-    expect(shared.boards).toEqual([{ id: board.id, title: 'Shared board', role: 'viewer' }]);
+    expect(shared.boards).toEqual([
+      { id: board.id, title: 'Shared board', role: 'viewer', owner: 'own' },
+    ]);
 
     // a viewer cannot manage members; the owner can list them
     expect(
