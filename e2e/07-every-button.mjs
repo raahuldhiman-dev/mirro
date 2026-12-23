@@ -214,7 +214,7 @@ export default async function run(page) {
       document.querySelector('.ai-status').textContent = 'idle';
     });
   await reset();
-  await page.getByRole('button', { name: 'Cluster stickies' }).click();
+  await page.getByRole('button', { name: 'Group notes' }).click();
   await done();
   const f1 = await count('frame');
   check(
@@ -223,7 +223,7 @@ export default async function run(page) {
     await page.locator('.ai-status').innerText(),
   );
   await reset();
-  await page.getByRole('button', { name: 'Cluster stickies' }).click();
+  await page.getByRole('button', { name: 'Group notes' }).click();
   await done();
   check(
     'Cluster again: replaces, does not stack',
@@ -243,11 +243,11 @@ export default async function run(page) {
     `${c0} -> ${await count('connector')}`,
   );
   await reset();
-  await page.getByRole('button', { name: 'Summarise board' }).click();
+  await page.getByRole('button', { name: 'Write summary' }).click();
   await done();
   const sum = (await objs()).filter((o) => o.text.startsWith('Board summary')).length;
   await reset();
-  await page.getByRole('button', { name: 'Summarise board' }).click();
+  await page.getByRole('button', { name: 'Write summary' }).click();
   await done();
   const sum2 = (await objs()).filter((o) => o.text.startsWith('Board summary')).length;
   check(

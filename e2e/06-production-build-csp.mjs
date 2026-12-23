@@ -22,7 +22,7 @@ export default async function run(page) {
     { timeout: 15000 },
   );
   await page.getByRole('button', { name: 'AI', exact: true }).click();
-  await page.getByRole('button', { name: 'Cluster stickies' }).click();
+  await page.getByRole('button', { name: 'Group notes' }).click();
   await page.waitForFunction(
     () => document.querySelector('.ai-status')?.textContent?.startsWith('Done'),
     null,

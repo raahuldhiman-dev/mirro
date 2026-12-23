@@ -43,7 +43,7 @@ export default async function run(page) {
   const count = (a, t) => a.filter((x) => x === t).length;
 
   await page.getByRole('button', { name: 'AI', exact: true }).click();
-  await page.getByRole('button', { name: 'Cluster stickies' }).click();
+  await page.getByRole('button', { name: 'Group notes' }).click();
   await page.waitForFunction(
     () => document.querySelector('.ai-status')?.textContent?.startsWith('Done'),
     null,
@@ -70,7 +70,7 @@ export default async function run(page) {
   await page.waitForTimeout(500);
   out.connectors = count(await types(V), 'connector');
 
-  await page.getByRole('button', { name: 'Summarise board' }).click();
+  await page.getByRole('button', { name: 'Write summary' }).click();
   await page.waitForFunction(
     () => document.querySelector('.ai-status')?.textContent?.startsWith('Done'),
     null,

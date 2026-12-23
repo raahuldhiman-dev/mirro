@@ -31,7 +31,14 @@ const GIVE_UP_MS = 3 * 60_000;
  * board through the sync service, so the result arrives like any other collaborator's change.
  */
 export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => void) {
-  const status = el('p', { class: 'ai-status muted', role: 'status', 'aria-live': 'polite' });
+  const status = el('p', { class: 'ai-status', role: 'status', 'aria-live': 'polite' });
+  status.hidden = true;
+  type Kind = 'work' | 'ok' | 'err' | 'info';
+  const setStatus = (text: string, kind: Kind = 'info') => {
+    status.textContent = text;
+    status.dataset.kind = kind;
+    status.hidden = !text;
+  };
   const result = el('div', { class: 'ai-result' });
   const diagramText = el('textarea', {
     rows: '4',
@@ -52,10 +59,13 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
     clear(result);
     const r = job.result;
     if (job.status === 'failed') {
-      status.textContent = `Failed: ${job.error ?? 'unknown error'}`;
+      setStatus(`Failed: ${job.error ?? 'unknown error'}`, 'err');
       return;
     }
-    status.textContent = `Done${r?.engine ? ` (${r.engine === 'fallback' ? 'built-in engine' : r.engine})` : ''}`;
+    setStatus(
+      `Done${r?.engine ? ` · ${r.engine === 'fallback' ? 'built-in engine' : r.engine}` : ''}`,
+      'ok',
+    );
     if (job.kind === 'cluster' && r?.clusters) {
       result.append(
         el('ul', {}, ...r.clusters.map((c) => el('li', {}, `${c.label} (${c.count})`))),
@@ -69,7 +79,7 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
           ? [el('h3', {}, title), el('ul', {}, ...items.map((i) => el('li', {}, i)))]
           : [];
       result.append(
-        ...(s.title ? [el('h3', {}, s.title)] : []),
+        ...(s.title ? [el('p', { class: 'ai-result-title' }, s.title)] : []),
         ...part('Themes', s.themes),
         ...part('Decisions', s.decisions),
         ...part('Actions', s.actions),
@@ -88,18 +98,17 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
         if (job.status === 'done') onDone();
         return;
       }
-      status.textContent =
-        job.status === 'queued' ? 'Queued…' : `Working… (attempt ${job.attempts})`;
+      setStatus(job.status === 'queued' ? 'Queued…' : `Working… (attempt ${job.attempts})`, 'work');
     } catch (e) {
       if (e instanceof ApiError && e.status !== 429) {
         setBusy(false);
-        status.textContent = `Could not read job status: ${e.message}`;
+        setStatus(`Could not read job status: ${e.message}`, 'err');
         return;
       }
     }
     if (Date.now() - startedAt > GIVE_UP_MS) {
       setBusy(false);
-      status.textContent = 'Still running in the background; changes will appear when it finishes.';
+      setStatus('Still running in the background; changes will appear when it finishes.');
       return;
     }
     timer = window.setTimeout(() => void poll(id, startedAt), POLL_MS);
@@ -110,11 +119,11 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
     clear(result);
     const body = kind === 'diagram' ? { text: diagramText.value } : {};
     if (kind === 'diagram' && !diagramText.value.trim()) {
-      status.textContent = 'Describe the diagram first.';
+      setStatus('Describe the diagram first.', 'err');
       return;
     }
     setBusy(true);
-    status.textContent = 'Sending…';
+    setStatus('Sending…', 'work');
     try {
       const job = (await boardCall(
         auth,
@@ -125,24 +134,74 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
       void poll(job.id, Date.now());
     } catch (e) {
       setBusy(false);
-      status.textContent = e instanceof ApiError ? e.message : 'Network error';
+      setStatus(e instanceof ApiError ? e.message : 'Network error', 'err');
     }
   }
 
-  const action = (label: string, kind: 'cluster' | 'diagram' | 'summary', hint?: string) => {
-    const b = el('button', { class: 'btn primary', onclick: () => void run(kind) }, label);
+  const card = (
+    icon: string,
+    title: string,
+    desc: string,
+    label: string,
+    kind: 'cluster' | 'diagram' | 'summary',
+    extra?: Node,
+  ) => {
+    const b = el('button', { class: 'btn primary ai-run', onclick: () => void run(kind) }, label);
     buttons.push(b);
-    return el('div', { class: 'ai-action' }, b, hint ? el('span', { class: 'muted' }, hint) : null);
+    return el(
+      'section',
+      { class: 'ai-card' },
+      el(
+        'header',
+        { class: 'ai-card-head' },
+        el('span', { class: 'ai-icon', 'aria-hidden': 'true' }, icon),
+        el('div', {}, el('h3', {}, title), el('p', { class: 'ai-desc' }, desc)),
+      ),
+      extra,
+      b,
+    );
   };
 
   const panel = el(
     'aside',
     { class: 'ai-panel hidden', 'aria-label': 'AI facilitator' },
-    el('h2', {}, 'AI facilitator'),
-    action('Cluster stickies', 'cluster', 'Group related notes into frames'),
-    el('label', { class: 'ai-label' }, 'Text to diagram', diagramText),
-    action('Draw diagram', 'diagram'),
-    action('Summarise board', 'summary', 'Decisions, actions, open questions'),
+    el(
+      'header',
+      { class: 'ai-head' },
+      el(
+        'div',
+        {},
+        el('h2', {}, 'AI facilitator'),
+        el('p', { class: 'ai-desc' }, 'Edits appear live for everyone on the board.'),
+      ),
+      el(
+        'button',
+        { class: 'ai-close', 'aria-label': 'Close AI panel', onclick: () => button.click() },
+        '×',
+      ),
+    ),
+    card(
+      '▦',
+      'Cluster stickies',
+      'Group related notes into labelled frames.',
+      'Group notes',
+      'cluster',
+    ),
+    card(
+      '⇢',
+      'Text to diagram',
+      'Write steps with arrows, or "A, then B, then C".',
+      'Draw diagram',
+      'diagram',
+      diagramText,
+    ),
+    card(
+      '≡',
+      'Summarise board',
+      'Decisions, actions and open questions.',
+      'Write summary',
+      'summary',
+    ),
     status,
     result,
   );
