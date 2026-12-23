@@ -223,10 +223,14 @@ export function summarize(items: { id: string; type: string; text: string }[]): 
       .slice(0, 6)
       .map((c) => `${c.label} (${c.stickyIds.length} notes)`);
   }
+  if (!themes.length) {
+    // diagrams and shape-only boards: no stickies to cluster, so list the main labels
+    themes = [...new Set(texts.map((t) => t.text.split(/\n/)[0]!.slice(0, 60)))].slice(0, 6);
+  }
   return {
     title: `Board summary: ${texts.length} text item${texts.length === 1 ? '' : 's'}`,
     themes,
-    decisions: pick(/\b(decid|agree|chose|choose|approved|will go with|settled)/i),
+    decisions: pick(/\b(decid|agreed|chose|approved|will go with|settled|decision)/i),
     actions: pick(
       /\b(todo|to-do|action|should|must|need to|needs to|follow up|assign|will\b|@\w+)/i,
     ),
