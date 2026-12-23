@@ -203,7 +203,7 @@ export default async function run(page) {
   await page.getByRole('button', { name: 'AI', exact: true }).click();
   check(
     'AI button opens the panel',
-    !(await page.locator('.ai-panel').getAttribute('class')).includes('hidden'),
+    !(await page.locator('.ai-panel:not(.share-panel)').getAttribute('class')).includes('hidden'),
   );
   const done = () =>
     page.waitForFunction(
@@ -263,7 +263,7 @@ export default async function run(page) {
   await page.getByRole('button', { name: 'AI', exact: true }).click();
   check(
     'AI button closes the panel',
-    (await page.locator('.ai-panel').getAttribute('class')).includes('hidden'),
+    (await page.locator('.ai-panel:not(.share-panel)').getAttribute('class')).includes('hidden'),
   );
   await page.screenshot({ path: process.env.TEMP + '/qa/buttons.png' });
   return res;

@@ -58,6 +58,24 @@ export default async function run(page) {
   );
   await page.screenshot({ path: process.env.TEMP + '/qa/share.png' });
 
+  // AI, Share and Comments share one corner: only one is open at a time
+  const hidden = (sel) => page.locator(sel).evaluate((n) => n.classList.contains('hidden'));
+  await page.getByRole('button', { name: 'Comments' }).click();
+  check(
+    'opening Comments closes Share',
+    (await hidden('.share-panel')) && !(await hidden('.comments')),
+  );
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  check(
+    'opening AI closes Comments',
+    (await hidden('.comments')) && !(await hidden('.ai-panel:not(.share-panel)')),
+  );
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  check(
+    'opening Share closes AI',
+    (await hidden('.ai-panel:not(.share-panel)')) && !(await hidden('.share-panel')),
+  );
+
   // the guest signs in elsewhere and finds the board under "Shared with you"
   const G = await page.context().newPage();
   await G.context().clearCookies();

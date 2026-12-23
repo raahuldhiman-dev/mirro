@@ -128,7 +128,9 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
       created: ops.filter((o) => o.op === 'create').length,
       ...info,
     });
-    log(`job ${job.id} ${job.kind} done via ${r.engine}`);
+    log(
+      `job ${job.id} ${job.kind} done via ${r.engine}${r.skipped.length ? ` (skipped: ${r.skipped.join('; ')})` : ''}`,
+    );
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'unknown error';
     const final = e instanceof NonRetryableError;

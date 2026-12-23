@@ -261,14 +261,19 @@ export async function openBoard(
     : null;
 
   const share = role === 'owner' ? createSharePanel(boardId, auth) : null;
-  // the two popovers share the top-right corner: opening one closes the other
-  ai?.button.addEventListener('click', () => {
-    if (!ai.panel.classList.contains('hidden')) share?.close();
-  });
-  share?.button.addEventListener('click', () => {
-    if (!share.panel.classList.contains('hidden') && ai && !ai.panel.classList.contains('hidden'))
-      ai.button.click();
-  });
+  // The right-hand panels (AI, Share, Comments) all live in the same corner: one at a time.
+  const panels = [
+    ai && { button: ai.button, open: () => !ai.panel.classList.contains('hidden') },
+    share && { button: share.button, open: () => !share.panel.classList.contains('hidden') },
+    { button: commentsBtn, open: () => !commentsPanel.classList.contains('hidden') },
+  ].filter((x): x is { button: HTMLButtonElement; open: () => boolean } => !!x);
+  for (const me of panels) {
+    // runs after the button's own toggle handler, so open() already reflects the new state
+    me.button.addEventListener('click', () => {
+      if (!me.open()) return;
+      for (const other of panels) if (other !== me && other.open()) other.button.click();
+    });
+  }
 
   const bar = el(
     'header',
