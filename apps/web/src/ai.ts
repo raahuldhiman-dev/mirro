@@ -180,6 +180,8 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
         '×',
       ),
     ),
+    status,
+    result,
     card(
       '▦',
       'Cluster stickies',
@@ -202,8 +204,6 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
       'Write summary',
       'summary',
     ),
-    status,
-    result,
   );
   const button = el(
     'button',

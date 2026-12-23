@@ -124,7 +124,29 @@ export async function openBoard(
     tabindex: '0',
     'aria-label': 'Whiteboard canvas',
   });
-  const stage = el('main', { class: 'stage' }, canvas);
+  const hint = el(
+    'div',
+    { class: 'empty-hint hidden' },
+    el('strong', {}, canEdit ? 'A blank canvas' : 'This board is empty'),
+    el(
+      'p',
+      {},
+      canEdit
+        ? 'Double-click anywhere to add a sticky note, or pick a tool on the left.'
+        : 'Content will appear here as soon as someone adds it.',
+    ),
+    canEdit
+      ? el(
+          'ul',
+          {},
+          el('li', {}, 'N sticky'),
+          el('li', {}, 'R rectangle'),
+          el('li', {}, 'Ctrl+scroll zoom'),
+          el('li', {}, 'AI clusters, diagrams, summaries'),
+        )
+      : null,
+  );
+  const stage = el('main', { class: 'stage' }, canvas, hint);
   const toolButtons = new Map<Tool, HTMLButtonElement>();
 
   // Assigned once, after the toolbar exists: toolbar button handlers need to reference it.
@@ -233,7 +255,9 @@ export async function openBoard(
   );
   commentsBtn.setAttribute('aria-pressed', 'false');
 
-  const ai = canEdit ? createAiPanel(boardId, auth, () => ctl.fit()) : null;
+  const ai = canEdit
+    ? createAiPanel(boardId, auth, () => ctl.fit(stage.clientWidth > 720 ? 380 : 0))
+    : null;
 
   const bar = el(
     'header',
@@ -289,6 +313,9 @@ export async function openBoard(
   let contentStatus: Status = 'connecting';
   let contentSynced = false;
   let fitted = false;
+  const updateHint = () =>
+    hint.classList.toggle('hidden', !(contentSynced && model.objects().length === 0));
+  model.onChange(updateHint);
   const setStatus = () => {
     const [text, cls] =
       contentStatus === 'connected' && contentSynced
@@ -323,6 +350,7 @@ export async function openBoard(
       contentStatus = s;
       contentSynced = synced;
       setStatus();
+      updateHint();
     },
   });
   const commentsProv = new SyncProvider({

@@ -152,7 +152,8 @@ export class CanvasController {
     this.invalidate();
   }
 
-  fit() {
+  /** `rightInset`: pixels covered by an open side panel, so the content is centred in what is visible. */
+  fit(rightInset = 0) {
     const objs = this.o.model.objects().filter((o) => o.type !== 'connector' || o.w || o.h);
     if (!objs.length) {
       this.vp = { x: this.width / 2, y: this.height / 2, k: 1 };
@@ -164,7 +165,7 @@ export class CanvasController {
     const y2 = Math.max(...objs.map((o) => o.y + o.h));
     const pad = 80;
     const inset = this.width > 720 ? 76 : 0; // the floating tool rail covers the left edge on desktop
-    const usable = this.width - inset;
+    const usable = this.width - inset - rightInset;
     const k = Math.min(
       1.5,
       Math.max(0.1, Math.min(usable / (x2 - x1 + pad * 2), this.height / (y2 - y1 + pad * 2))),

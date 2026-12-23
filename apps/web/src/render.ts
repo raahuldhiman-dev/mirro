@@ -48,7 +48,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   const { vp, dpr } = s;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, s.width, s.height);
-  ctx.fillStyle = '#f6f7f9';
+  ctx.fillStyle = '#f7f8fd';
   ctx.fillRect(0, 0, s.width, s.height);
   grid(ctx, s);
 
@@ -80,7 +80,7 @@ function grid(ctx: CanvasRenderingContext2D, s: Scene) {
   let step = 24 * s.vp.k;
   while (step < 12) step *= 2;
   if (step > 200) return;
-  ctx.fillStyle = '#d5d9e0';
+  ctx.fillStyle = '#d6d9ea';
   const ox = ((s.vp.x % step) + step) % step;
   const oy = ((s.vp.y % step) + step) % step;
   for (let x = ox; x < s.width; x += step)
@@ -113,26 +113,28 @@ function shape(ctx: CanvasRenderingContext2D, o: Obj, text: string, sel: boolean
   const fill = o.color ?? FILL[o.type];
   if (o.type === 'sticky') {
     ctx.save();
-    ctx.shadowColor = 'rgba(15,23,42,.22)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 3;
+    ctx.shadowColor = 'rgba(30,27,75,.22)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
     ctx.fillStyle = fill ?? '#fde68a';
-    ctx.fillRect(o.x, o.y, o.w, o.h);
+    ctx.beginPath();
+    ctx.roundRect(o.x, o.y, o.w, o.h, 6);
+    ctx.fill();
     ctx.restore();
     drawText(ctx, o, text, false, 12);
   } else if (o.type === 'rect') {
     ctx.fillStyle = fill ?? '#fff';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(o.x, o.y, o.w, o.h, 8);
+    ctx.roundRect(o.x, o.y, o.w, o.h, 10);
     ctx.fill();
     ctx.stroke();
     drawText(ctx, o, text, true);
   } else if (o.type === 'ellipse') {
     ctx.fillStyle = fill ?? '#fff';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, o.w / 2, o.h / 2, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -185,7 +187,7 @@ function connector(
   k: number,
 ) {
   const r = route(o, byId);
-  ctx.strokeStyle = sel ? '#2563eb' : '#475569';
+  ctx.strokeStyle = sel ? '#4f46e5' : '#475569';
   ctx.fillStyle = ctx.strokeStyle;
   ctx.lineWidth = sel ? 3 : 2;
   ctx.setLineDash(r.danglingFrom || r.danglingTo ? [6, 5] : []);
@@ -233,7 +235,7 @@ function arrow(ctx: CanvasRenderingContext2D, a: Pt, b: Pt) {
 }
 
 function outline(ctx: CanvasRenderingContext2D, o: Obj) {
-  ctx.strokeStyle = '#2563eb';
+  ctx.strokeStyle = '#4f46e5';
   ctx.lineWidth = 2;
   ctx.setLineDash([]);
   ctx.strokeRect(o.x - 3, o.y - 3, o.w + 6, o.h + 6);
@@ -242,7 +244,7 @@ function outline(ctx: CanvasRenderingContext2D, o: Obj) {
 function handles(ctx: CanvasRenderingContext2D, o: Obj, k: number) {
   const r = 5 / k;
   ctx.fillStyle = '#fff';
-  ctx.strokeStyle = '#2563eb';
+  ctx.strokeStyle = '#4f46e5';
   ctx.lineWidth = 2 / k;
   for (const [x, y] of [
     [o.x, o.y],
@@ -260,7 +262,7 @@ function handles(ctx: CanvasRenderingContext2D, o: Obj, k: number) {
 function badge(ctx: CanvasRenderingContext2D, o: Obj, n: number) {
   const x = o.x + o.w - 4;
   const y = o.y - 4;
-  ctx.fillStyle = '#2563eb';
+  ctx.fillStyle = '#4f46e5';
   ctx.beginPath();
   ctx.arc(x, y, 11, 0, Math.PI * 2);
   ctx.fill();
@@ -274,14 +276,14 @@ function badge(ctx: CanvasRenderingContext2D, o: Obj, n: number) {
 function drawDraft(ctx: CanvasRenderingContext2D, d: Draft, byId: Map<string, Obj>, k: number) {
   ctx.save();
   ctx.setLineDash([8 / k, 6 / k]);
-  ctx.strokeStyle = '#2563eb';
+  ctx.strokeStyle = '#4f46e5';
   ctx.lineWidth = 2 / k;
   if (d.kind === 'shape') {
     const x = Math.min(d.a.x, d.b.x);
     const y = Math.min(d.a.y, d.b.y);
     const w = Math.abs(d.a.x - d.b.x);
     const h = Math.abs(d.a.y - d.b.y);
-    ctx.fillStyle = 'rgba(37,99,235,.08)';
+    ctx.fillStyle = 'rgba(79,70,229,.08)';
     if (d.type === 'ellipse') {
       ctx.beginPath();
       ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
