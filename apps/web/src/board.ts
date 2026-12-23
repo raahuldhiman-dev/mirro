@@ -228,7 +228,7 @@ export async function openBoard(
   );
   commentsBtn.setAttribute('aria-pressed', 'false');
 
-  const ai = canEdit ? createAiPanel(boardId, auth, () => ctl.invalidate()) : null;
+  const ai = canEdit ? createAiPanel(boardId, auth, () => ctl.fit()) : null;
 
   const bar = el(
     'header',

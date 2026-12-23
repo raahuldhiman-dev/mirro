@@ -312,3 +312,22 @@ describe('re-running AI actions replaces earlier output', () => {
     expect(listObjects(doc)).toHaveLength(1);
   });
 });
+
+describe('diagram styling', () => {
+  it('colours start green, end rose, decisions amber, and centres columns', async () => {
+    const t = setup();
+    await t.enqueue('diagram', {
+      text: '(Start) -> Valid? -[yes]-> Save -> (Done)\nValid? -[no]-> Error',
+    });
+    await runOnce(t.deps());
+    const by = (text: string) =>
+      t.objs().find((o) => o.text === text) as BoardObject & { color?: string };
+    expect(by('Start').color).toBe('#a7f3d0');
+    expect(by('Valid?').color).toBe('#fde68a');
+    expect(by('Save').color).toBe('#dbeafe');
+    expect(by('Done').color).toBe('#fecdd3');
+    expect(by('Error').color).toBe('#fecdd3');
+    // the two branches after the decision sit symmetrically around its row
+    expect((by('Save').y + by('Error').y) / 2).toBeCloseTo(by('Valid?').y, 0);
+  });
+});

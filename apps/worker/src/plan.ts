@@ -124,14 +124,31 @@ export function planDiagram(out: DiagramOutput, existing: Box[]): BatchOp[] {
   const b = bounds(existing);
   const x0 = b ? b.maxX + 120 : 0;
   const y0 = b ? b.minY : 0;
-  const colCount = new Map<number, number>();
+  const perLevel = new Map<number, number>();
+  for (const n of d.nodes)
+    perLevel.set(level.get(n.key)!, (perLevel.get(level.get(n.key)!) ?? 0) + 1);
+  const tallest = Math.max(...perLevel.values());
+  const seenInLevel = new Map<number, number>();
   const pos = new Map<string, { x: number; y: number }>();
   for (const n of d.nodes) {
     const l = level.get(n.key)!;
-    const idx = colCount.get(l) ?? 0;
-    colCount.set(l, idx + 1);
-    pos.set(n.key, { x: x0 + l * (NODE_W + 90), y: y0 + idx * (NODE_H + 50) });
+    const idx = seenInLevel.get(l) ?? 0;
+    seenInLevel.set(l, idx + 1);
+    // each column is centred on the tallest one, so the flow reads as a balanced tree, not a staircase
+    const offset = idx - (perLevel.get(l)! - 1) / 2 + (tallest - 1) / 2;
+    pos.set(n.key, { x: x0 + l * (NODE_W + 90), y: y0 + offset * (NODE_H + 50) });
   }
+  const hasIn = new Set(d.edges.map((e) => e.to));
+  const hasOut = new Set(d.edges.map((e) => e.from));
+  // meaning-based colour: start green, end rose, decisions amber, steps blue
+  const colorOf = (n: (typeof d.nodes)[number]) =>
+    n.label.trim().endsWith('?')
+      ? '#fde68a'
+      : !hasIn.has(n.key)
+        ? '#a7f3d0'
+        : !hasOut.has(n.key)
+          ? '#fecdd3'
+          : '#dbeafe';
   const ops: BatchOp[] = d.nodes.map((n) => ({
     op: 'create',
     key: `n_${n.key}`,
@@ -141,6 +158,7 @@ export function planDiagram(out: DiagramOutput, existing: Box[]): BatchOp[] {
     w: NODE_W,
     h: NODE_H,
     text: n.label,
+    color: colorOf(n),
   }));
   for (const e of d.edges) {
     const a = pos.get(e.from)!;
