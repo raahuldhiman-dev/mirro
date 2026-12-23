@@ -33,17 +33,20 @@ Railway needs a paid plan to avoid sleeping/trial expiry: check the current plan
 2. Create **three services** from the same repo. For each, Settings → check the root `railway.json` is picked up (Dockerfile build, health check `/healthz`).
 3. Variables (set per service; `SERVICE` selects which app the shared Dockerfile runs):
 
-| Variable          | sync                    | api                                              | worker       |
-| ----------------- | ----------------------- | ------------------------------------------------ | ------------ |
-| `SERVICE`         | `sync`                  | `api`                                            | `worker`     |
-| `NODE_ENV`        | `production`            | `production`                                     | `production` |
-| `PORT`            | `4001`                  | `4000`                                           | `4002`       |
-| `DATABASE_URL`    | Neon URL                | Neon URL                                         | Neon URL     |
-| `JWT_SECRET`      | same value as api       | secret #1                                        | –            |
-| `INTERNAL_SECRET` | secret #2               | same as sync                                     | same as sync |
-| `ALLOWED_ORIGINS` | web origin (see step 4) | web origin                                       | –            |
-| `SYNC_URL`        | –                       | `http://sync.railway.internal:4001` (see note 1) | same         |
-| `EVAL_ENABLED`    | –                       | `true`                                           | –            |
+| Variable          | sync                    | api                                              | worker                |
+| ----------------- | ----------------------- | ------------------------------------------------ | --------------------- |
+| `SERVICE`         | `sync`                  | `api`                                            | `worker`              |
+| `NODE_ENV`        | `production`            | `production`                                     | `production`          |
+| `PORT`            | `4001`                  | `4000`                                           | `4002`                |
+| `DATABASE_URL`    | Neon URL                | Neon URL                                         | Neon URL              |
+| `JWT_SECRET`      | same value as api       | secret #1                                        | –                     |
+| `INTERNAL_SECRET` | secret #2               | same as sync                                     | same as sync          |
+| `ALLOWED_ORIGINS` | web origin (see step 4) | web origin                                       | –                     |
+| `SYNC_URL`        | –                       | `http://sync.railway.internal:4001` (see note 1) | same                  |
+| `EVAL_ENABLED`    | –                       | `true`                                           | –                     |
+| `AI_PROVIDER`     | –                       | –                                                | optional (see note 2) |
+
+Note 2: with no AI variables the worker uses the built-in deterministic engines, so the AI features work with zero keys and zero cost. To use an LLM, set `AI_PROVIDER=groq,anthropic,fallback` and `GROQ_API_KEY` and/or `ANTHROPIC_API_KEY` on the **worker only**. A failing or rate-limited provider falls through to the next one and finally to the built-in engine.
 
 Note 1: Railway private networking uses `<service-name>.railway.internal`; use the exact service name you gave the sync service.
 

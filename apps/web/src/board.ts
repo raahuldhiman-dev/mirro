@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { Awareness } from 'y-protocols/awareness';
 import { ApiError, SYNC_URL, boardCall, type BoardAuth } from './api.js';
+import { createAiPanel } from './ai.js';
 import { CanvasController, type Tool } from './canvas.js';
 import { clear, el } from './dom.js';
 import { BoardModel, CommentsModel } from './model.js';
@@ -227,6 +228,8 @@ export async function openBoard(
   );
   commentsBtn.setAttribute('aria-pressed', 'false');
 
+  const ai = canEdit ? createAiPanel(boardId, auth, () => ctl.invalidate()) : null;
+
   const bar = el(
     'header',
     { class: 'bar' },
@@ -247,10 +250,20 @@ export async function openBoard(
     ),
     el('button', { class: 'btn', 'aria-label': 'Zoom in', onclick: () => ctl.zoomBy(1.25) }, '+'),
     el('button', { class: 'btn', title: 'Fit all content (0)', onclick: () => ctl.fit() }, 'Fit'),
+    ai?.button,
     commentsBtn,
   );
 
-  const shell = el('div', { class: 'board' }, bar, toolbar, stage, palette, commentsPanel);
+  const shell = el(
+    'div',
+    { class: 'board' },
+    bar,
+    toolbar,
+    stage,
+    palette,
+    commentsPanel,
+    ai?.panel,
+  );
   root.append(shell);
 
   ctl = new CanvasController({
@@ -438,6 +451,7 @@ export async function openBoard(
 
   return {
     destroy() {
+      ai?.dispose();
       providers.forEach((p) => p.destroy());
       ctl.destroy();
       awareness.destroy();
