@@ -81,6 +81,13 @@ export function createAiPanel(
       `Done${r?.engine ? ` · ${r.engine === 'fallback' ? 'built-in engine' : r.engine}` : ''}`,
       'ok',
     );
+    // the AI model was skipped (rate limit, outage): say so, the built-in engine is much simpler
+    const why = r?.skipped?.length
+      ? /429|rate/i.test(r.skipped.join(' '))
+        ? 'The AI model is rate-limited right now, so the simpler built-in engine was used. Try again in a minute.'
+        : 'The AI model was unavailable, so the simpler built-in engine was used.'
+      : '';
+    if (why) result.append(el('p', { class: 'muted' }, why));
     if (job.kind === 'cluster' && r?.clusters) {
       result.append(
         el('ul', {}, ...r.clusters.map((c) => el('li', {}, `${c.label} (${c.count})`))),
