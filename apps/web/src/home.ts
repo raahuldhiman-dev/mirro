@@ -1,5 +1,5 @@
 import { ApiError, authed, login, logout } from './api.js';
-import { clear, el } from './dom.js';
+import { clear, el, icon } from './dom.js';
 
 export interface HomeActions {
   openBoard(id: string): void;
@@ -126,6 +126,106 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
   const msg = el('p', { class: 'error', role: 'alert' });
   let wsId = '';
 
+  /** One of your own boards: open it, rename it, or delete it. */
+  function boardRow(b: BoardRow) {
+    const li = el('li', { class: 'board-row' });
+    const show = () => {
+      clear(li);
+      let sure: number | undefined;
+      const del = el(
+        'button',
+        {
+          class: 'btn small danger icon-btn',
+          title: 'Delete board',
+          'aria-label': `Delete ${b.title}`,
+          onclick: async () => {
+            if (sure === undefined) {
+              // first click only arms the button; it disarms itself after 4 seconds
+              clear(del);
+              del.append('Click again to delete');
+              del.classList.add('armed');
+              sure = window.setTimeout(() => {
+                sure = undefined;
+                clear(del);
+                del.append(
+                  icon('M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6', 'M10 11v6', 'M14 11v6'),
+                );
+                del.classList.remove('armed');
+              }, 4000);
+              return;
+            }
+            window.clearTimeout(sure);
+            try {
+              await authed('DELETE', `/api/boards/${b.id}`);
+              await load();
+            } catch {
+              msg.textContent = 'Could not delete the board.';
+            }
+          },
+        },
+        icon('M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6', 'M10 11v6', 'M14 11v6'),
+      );
+      li.append(
+        el(
+          'button',
+          { class: 'board-link', onclick: () => a.openBoard(b.id) },
+          b.title,
+          b.shared_count
+            ? el(
+                'span',
+                { class: 'role-tag plain' },
+                `Shared with ${b.shared_count} ${b.shared_count === 1 ? 'person' : 'people'}`,
+              )
+            : el('span', { class: 'by' }, 'Private'),
+        ),
+        el(
+          'button',
+          {
+            class: 'btn small icon-btn',
+            title: 'Rename board',
+            'aria-label': `Rename ${b.title}`,
+            onclick: () => edit(),
+          },
+          icon('M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z'),
+        ),
+        del,
+      );
+    };
+    const edit = () => {
+      clear(li);
+      const input = el('input', {
+        type: 'text',
+        maxlength: '200',
+        value: b.title,
+        'aria-label': 'New board name',
+      });
+      const save = async () => {
+        const t = input.value.trim();
+        if (!t || t === b.title) return show();
+        try {
+          await authed('PATCH', `/api/boards/${b.id}`, { title: t });
+          b.title = t;
+        } catch {
+          msg.textContent = 'Could not rename the board.';
+        }
+        show();
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') void save();
+        if (e.key === 'Escape') show();
+      });
+      li.append(
+        input,
+        el('button', { class: 'btn small primary', onclick: () => void save() }, 'Save'),
+        el('button', { class: 'btn small', onclick: show }, 'Cancel'),
+      );
+      input.focus();
+      input.select();
+    };
+    show();
+    return li;
+  }
+
   const load = async () => {
     let wss = ((await authed('GET', '/api/workspaces')).workspaces ?? []) as Workspace[];
     if (!wss.length) {
@@ -159,26 +259,7 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
     clear(list);
     if (!boards.length)
       list.append(el('li', { class: 'muted' }, 'No boards yet. Create your first one.'));
-    for (const b of boards) {
-      list.append(
-        el(
-          'li',
-          {},
-          el(
-            'button',
-            { class: 'board-link', onclick: () => a.openBoard(b.id) },
-            b.title,
-            b.shared_count
-              ? el(
-                  'span',
-                  { class: 'role-tag plain' },
-                  `Shared with ${b.shared_count} ${b.shared_count === 1 ? 'person' : 'people'}`,
-                )
-              : el('span', { class: 'by' }, 'Private'),
-          ),
-        ),
-      );
-    }
+    for (const b of boards) list.append(boardRow(b));
   };
 
   const title = el('input', {

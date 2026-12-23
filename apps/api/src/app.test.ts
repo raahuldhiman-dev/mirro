@@ -701,6 +701,45 @@ describe('sharing a board', () => {
     return { email, token: r.access_token };
   };
 
+  it('only the owner can rename or delete a board, and delete removes it for good', async () => {
+    const owner = await register('own');
+    const guest = await register('gst');
+    const ws = (await (
+      await call('POST', '/api/workspaces', owner.token, { name: 'W' })
+    ).json()) as {
+      id: string;
+    };
+    const board = (await (
+      await call('POST', `/api/workspaces/${ws.id}/boards`, owner.token, { title: 'Old name' })
+    ).json()) as { id: string };
+    const url = `/api/boards/${board.id}`;
+    await call('POST', `${url}/members`, owner.token, { email: guest.email, role: 'editor' });
+    const titles = async () =>
+      (
+        (await (await call('GET', `/api/workspaces/${ws.id}/boards`, owner.token)).json()) as {
+          boards: { title: string }[];
+        }
+      ).boards.map((b) => b.title);
+
+    // an editor, an anonymous caller and a bad title are all refused
+    expect((await call('PATCH', url, guest.token, { title: 'Hacked' })).status).toBe(403);
+    expect((await call('DELETE', url, guest.token)).status).toBe(403);
+    expect((await call('PATCH', url, undefined, { title: 'x' })).status).toBe(401);
+    expect((await call('PATCH', url, owner.token, { title: '' })).status).toBe(400);
+    expect(await titles()).toEqual(['Old name']);
+
+    // rename, including to a name another board already has
+    expect((await call('PATCH', url, owner.token, { title: 'New name' })).status).toBe(200);
+    expect(await titles()).toEqual(['New name']);
+
+    // delete: gone from the list, and nobody can reach it any more
+    expect((await call('DELETE', url, owner.token)).status).toBe(204);
+    expect(await titles()).toEqual([]);
+    expect((await call('GET', `${url}/objects`, owner.token)).status).toBe(403);
+    expect((await call('GET', `${url}/objects`, guest.token)).status).toBe(403);
+    expect((await call('DELETE', url, owner.token)).status).toBe(403); // already gone
+  });
+
   it('owner invites, changes and removes people; invitees see the board and get only their role', async () => {
     const owner = await register('own');
     const guest = await register('gst');

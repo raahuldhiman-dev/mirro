@@ -87,7 +87,7 @@ Enforced in three places: API middleware, REST→sync objects endpoints (viewer/
 ## 5. Public API (exact where required)
 
 Required (T1–T4): as in `01-requirements.md`, enabled only if `EVAL_ENABLED=true` for `/api/eval/*` (else 404). Object endpoints are always on (needed by app too) but need Bearer auth.
-Own endpoints (minimal): `POST /api/auth/{register,login,refresh,logout}`, `GET/POST /api/workspaces`, `GET/POST /api/workspaces/:id/boards`, `GET/POST/DELETE /api/boards/:id/members`, `POST /api/boards/:id/ws-ticket`, `POST /api/boards/:id/ai/{cluster,diagram,summary}`, `GET /api/ai/jobs/:id`, `GET /healthz`.
+Own endpoints (minimal): `POST /api/auth/{register,login,refresh,logout}`, `GET/POST /api/workspaces`, `GET/POST /api/workspaces/:id/boards`, `PATCH/DELETE /api/boards/:id` (rename / delete, owner only), `GET/POST/DELETE /api/boards/:id/members`, `POST /api/boards/:id/ws-ticket`, `POST /api/boards/:id/ai/{cluster,diagram,summary}`, `GET /api/ai/jobs/:id`, `GET /healthz`.
 Also `DELETE /api/boards/{id}/objects/{id}` (natural completion; not required).
 Behaviour for hooks: `POST` returns `201 {"id"}`; unknown fields kept in `meta`-free extras only if whitelisted; `PATCH` merges given fields, `404` unknown id, `403` role, `400` zod error JSON; `GET` returns `text` as string.
 

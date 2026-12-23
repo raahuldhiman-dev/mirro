@@ -290,6 +290,46 @@ export function buildApp(opts: AppOptions) {
     return reply.code(201).send(await repo.createBoard(req.params.id, p.data.title));
   });
 
+  // --- rename / delete a board (owner only, signed-in users; eval tokens cannot) ---
+  const ownBoard = async (req: FastifyRequest, reply: FastifyReply, id: string) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return null;
+    if (!UUID.test(id)) {
+      reply.code(404).send({ error: 'board not found' });
+      return null;
+    }
+    const role = await repo.boardRole(uid, id);
+    if (role !== 'owner') {
+      reply.code(403).send({ error: 'forbidden' });
+      return null;
+    }
+    return uid;
+  };
+  app.patch<{ Params: { id: string } }>('/api/boards/:id', async (req, reply) => {
+    const uid = await ownBoard(req, reply, req.params.id);
+    if (!uid) return;
+    const p = boardSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    if (!(await repo.renameBoard(req.params.id, p.data.title)))
+      return reply.code(404).send({ error: 'board not found' });
+    await repo.audit(uid, 'board.rename', req.params.id, {});
+    return { id: req.params.id, title: p.data.title };
+  });
+  app.delete<{ Params: { id: string } }>('/api/boards/:id', async (req, reply) => {
+    const uid = await ownBoard(req, reply, req.params.id);
+    if (!uid) return;
+    // disconnect live editors first, then delete (the data cascades)
+    try {
+      await sync('DELETE', `/internal/boards/${req.params.id}`);
+    } catch {
+      /* sync unreachable: the rows still go, clients are refused on reconnect */
+    }
+    if (!(await repo.deleteBoard(req.params.id)))
+      return reply.code(404).send({ error: 'board not found' });
+    await repo.audit(uid, 'board.delete', req.params.id, {});
+    return reply.code(204).send();
+  });
+
   // --- board members (owner only) ---
   app.get('/api/boards/shared', async (req, reply) => {
     const uid = requireUser(req, reply);

@@ -31,6 +31,8 @@ export interface Repo {
   workspaceRole(userId: string, workspaceId: string): Promise<Role | null>;
   createBoard(workspaceId: string, title: string): Promise<Board>;
   listBoards(workspaceId: string): Promise<Board[]>;
+  renameBoard(boardId: string, title: string): Promise<boolean>;
+  deleteBoard(boardId: string): Promise<boolean>;
   /** Board-level role if set, else the user's workspace role. */
   boardRole(userId: string, boardId: string): Promise<Role | null>;
   listMembers(boardId: string): Promise<{ user_id: string; email: string; role: Role }[]>;
@@ -91,6 +93,15 @@ export class MemoryRepo implements Repo {
     const b = { id: randomUUID(), workspace_id, title, members: new Map<string, Role>() };
     this.boards.set(b.id, b);
     return { id: b.id, workspace_id, title };
+  }
+  async renameBoard(boardId: string, title: string) {
+    const b = this.boards.get(boardId);
+    if (!b) return false;
+    b.title = title;
+    return true;
+  }
+  async deleteBoard(boardId: string) {
+    return this.boards.delete(boardId);
   }
   async listBoards(wid: string) {
     return [...this.boards.values()]
@@ -254,6 +265,18 @@ export class PgRepo implements Repo {
       [workspaceId, title],
     );
     return r.rows[0] as Board;
+  }
+  async renameBoard(boardId: string, title: string) {
+    const r = await this.pool.query('UPDATE boards SET title = $2 WHERE id = $1 AND NOT is_eval', [
+      boardId,
+      title,
+    ]);
+    return (r.rowCount ?? 0) > 0;
+  }
+  async deleteBoard(boardId: string) {
+    // doc_updates, snapshots, comments, members and AI jobs all cascade from the board row
+    const r = await this.pool.query('DELETE FROM boards WHERE id = $1 AND NOT is_eval', [boardId]);
+    return (r.rowCount ?? 0) > 0;
   }
   async listBoards(wid: string) {
     const r = await this.pool.query(

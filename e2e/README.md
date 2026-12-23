@@ -22,4 +22,6 @@ For a node-only check of a deployed URL (no browser needed): `npm run smoke -- <
 
 `08-share.mjs`: two real accounts. The owner invites the guest from the Share dialog; the guest sees the board under "Shared with you" with only their role; promotion and removal take effect.
 
+`10-board-crud.mjs`: create two boards with the same name, rename inline, delete with two clicks, and check both survive a reload.
+
 `09-ai-selection.mjs`: select some notes, and Group notes / Write summary use only those; the AI panel says whether it is using the selection or the whole board.

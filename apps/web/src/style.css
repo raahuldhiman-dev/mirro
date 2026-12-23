@@ -1024,3 +1024,53 @@ body {
   background: #eef2ff;
   font-weight: 600;
 }
+
+/* boards list: rename / delete */
+.board-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.board-row .board-link {
+  flex: 1;
+  min-width: 0;
+}
+.board-row input {
+  flex: 1;
+  min-width: 0;
+}
+.board-row .btn.small {
+  padding: 0 12px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.btn.danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fff5f5;
+}
+.btn.danger:hover {
+  background: #fee2e2;
+}
+@media (max-width: 560px) {
+  .board-row {
+    flex-wrap: wrap;
+  }
+  .board-row .board-link {
+    flex-basis: 100%;
+  }
+}
+.btn.icon-btn {
+  width: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn.icon-btn.armed {
+  width: auto;
+  padding: 0 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: #fee2e2;
+}

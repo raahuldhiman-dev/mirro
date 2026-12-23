@@ -20,6 +20,19 @@ describe('DocManager persistence', () => {
     expect(e2.doc.getMap('objects').toJSON()).toEqual(e.doc.getMap('objects').toJSON());
   });
 
+  it('drop disconnects everyone and forgets the docs after pending writes finish', async () => {
+    const store = new MemoryStore();
+    const m = new DocManager(store);
+    const e = await m.get(B, 'content');
+    const closed: [number, string][] = [];
+    e.conns.add({ close: (code: number, why: string) => closed.push([code, why]) });
+    e.doc.getMap('objects').set('o1', 1);
+    await m.drop(B);
+    expect(closed).toEqual([[4404, 'board deleted']]);
+    expect(m.size).toBe(0);
+    expect(store.updateCount(B, 'content')).toBe(1); // the write queued before the drop was kept
+  });
+
   it('loads concurrently requested docs once', async () => {
     const m = new DocManager(new MemoryStore());
     const [x, y] = await Promise.all([m.get(B, 'content'), m.get(B, 'content')]);

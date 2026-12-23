@@ -76,6 +76,13 @@ export function createSyncServer(opts: ServerOptions) {
 
   /** /internal/boards/:id/objects[/:oid] - used by api (REST hooks) and worker (AI results). */
   async function handleInternal(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    const dropM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})$/.exec(url.pathname);
+    if (dropM) {
+      if (req.method !== 'DELETE') return void res.writeHead(405).end();
+      await opts.docs.drop(dropM[1]!);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return void res.end('{"ok":true}');
+    }
     const applyM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/apply$/.exec(url.pathname);
     const m =
       applyM ??
