@@ -115,7 +115,8 @@ export function applyBatch(doc: Y.Doc, body: BatchBody): BatchResult {
   if (marks.has(body.jobId)) return { applied: false, ids: {} };
   const map = objects(doc);
   const creates = body.ops.filter((o) => o.op === 'create').length;
-  if (map.size + creates > MAX_OBJECTS_PER_BOARD) throw new BatchConflictError('board object limit');
+  if (map.size + creates > MAX_OBJECTS_PER_BOARD)
+    throw new BatchConflictError('board object limit');
 
   const ids: Record<string, string> = {};
   doc.transact(() => {

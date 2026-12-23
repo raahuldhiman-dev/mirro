@@ -117,6 +117,51 @@ describe('sync server', () => {
     expect(ok.ws.readyState).toBe(WebSocket.OPEN);
   });
 
+  it('survives a storm of random garbage frames and still syncs good data', async () => {
+    const { port, docs } = await start();
+    const good = await client(port, 'editor');
+    good.ydoc.getMap('objects').set('keep', 1);
+    await wait(100);
+    let seed = 12345; // deterministic pseudo-random bytes
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
+    for (let i = 0; i < 40; i++) {
+      const bad = await client(port, i % 2 ? 'editor' : 'viewer');
+      bad.ws.on('error', () => undefined);
+      const frame = new Uint8Array(1 + (rnd() % 300));
+      for (let k = 0; k < frame.length; k++) frame[k] = rnd() & 0xff;
+      if (i % 5 === 0) frame[0] = 0; // sync-protocol prefix: reaches the Yjs decoder
+      bad.ws.send(frame);
+      bad.ws.send(new Uint8Array(0));
+    }
+    await wait(300);
+    const after = await client(port, 'editor');
+    after.ydoc.getMap('objects').set('after', 2);
+    await wait(200);
+    expect((await docs.get(B, 'content')).doc.getMap('objects').toJSON()).toEqual({
+      keep: 1,
+      after: 2,
+    });
+    expect(good.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('closes a connection that sends an oversize frame', async () => {
+    const docs = new DocManager(new MemoryStore());
+    const { server } = createSyncServer({
+      docs,
+      authenticate: devAuthenticator,
+      internalSecret: 'x'.repeat(20),
+      allowedOrigins: [],
+      maxPayloadBytes: 1024,
+    });
+    await new Promise<void>((r) => server.listen(0, r));
+    closers.push(() => server.close());
+    const port = (server.address() as AddressInfo).port;
+    const c = await client(port, 'editor');
+    const closed = new Promise<number>((r) => c.ws.once('close', (code) => r(code)));
+    c.ws.send(new Uint8Array(5000));
+    expect(await closed).toBe(1009); // message too big
+  });
+
   it('internal routes require the secret; health is open', async () => {
     const { port } = await start();
     expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
@@ -124,6 +169,17 @@ describe('sync server', () => {
     const ok = await fetch(`http://127.0.0.1:${port}/internal/x`, {
       headers: { 'x-internal-secret': 'x'.repeat(20) },
     });
-    expect(ok.status).toBe(404); // authorised, route not built yet (Day 2)
+    expect(ok.status).toBe(404); // authorised, but no such route
+    for (const [m, path] of [
+      ['GET', '/internal/boards/' + B + '/objects'],
+      ['POST', '/internal/boards/' + B + '/objects'],
+      ['POST', '/internal/boards/' + B + '/apply'],
+    ] as const) {
+      const r = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: m,
+        body: m === 'POST' ? '{}' : undefined,
+      });
+      expect(r.status, `${m} ${path}`).toBe(401);
+    }
   });
 });

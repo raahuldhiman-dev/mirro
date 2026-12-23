@@ -18,7 +18,8 @@
     "typecheck": "tsc -b --noEmit false --pretty && tsc -p tsconfig.tests.json --pretty && tsc -p apps/web --noEmit --pretty",
     "test": "vitest run",
     "audit:prod": "npm audit --omit=dev --audit-level=high",
-    "build:web": "npm run build -w @mirro/web"
+    "build:web": "npm run build -w @mirro/web",
+    "smoke": "node scripts/live-smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
@@ -31,6 +32,7 @@
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.0.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "happy-dom": "^21.0.4"
   }
 }

@@ -9,6 +9,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (typeof v === 'function') n.addEventListener(k.replace(/^on/, ''), v);
+    else if (k === 'style' && typeof v === 'string')
+      n.style.cssText = v; // CSSOM: allowed by CSP style-src 'self' (a style attribute is not)
     else if (v === true) n.setAttribute(k, '');
     else if (v !== false) n.setAttribute(k, v);
   }

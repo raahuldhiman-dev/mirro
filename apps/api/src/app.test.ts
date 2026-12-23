@@ -647,3 +647,43 @@ describe('AI facilitator (api -> queue -> worker -> sync)', () => {
     expect(['done', 'failed']).toContain((await poll(d.id, s.owner_token)).status);
   });
 });
+
+describe('input limits and headers', () => {
+  it('rejects oversized text, bad types and unknown fields', async () => {
+    const s = await newSession();
+    const url = `/api/boards/${s.board_id}/objects`;
+    expect(
+      (await call('POST', url, s.editor_token, { ...sticky, text: 'x'.repeat(10_001) })).status,
+    ).toBe(400);
+    expect(
+      (await call('POST', url, s.editor_token, { ...sticky, text: 'x'.repeat(10_000) })).status,
+    ).toBe(201);
+    expect((await call('POST', url, s.editor_token, { ...sticky, type: 'script' })).status).toBe(
+      400,
+    );
+    expect((await call('POST', url, s.editor_token, { ...sticky, x: 'NaN' })).status).toBe(400);
+    expect(
+      (await call('POST', url, s.editor_token, { ...sticky, __proto__: { a: 1 }, role: 'owner' }))
+        .status,
+    ).toBeLessThan(500);
+  });
+
+  it('sends hardening headers and no CORS for unknown origins', async () => {
+    const res = await fetch(`${base}/healthz`, { headers: { origin: 'http://evil.test' } });
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    const ok = await fetch(`${base}/healthz`, { headers: { origin: 'http://app.test' } });
+    expect(ok.headers.get('access-control-allow-origin')).toBe('http://app.test');
+  });
+
+  it('a board token never works on another board (no BOLA) and garbage tokens are 401', async () => {
+    const a = await newSession();
+    const b = await newSession();
+    expect((await call('GET', `/api/boards/${b.board_id}/objects`, a.owner_token)).status).toBe(
+      403,
+    );
+    expect((await call('GET', `/api/boards/${a.board_id}/objects`, 'not.a.jwt')).status).toBe(401);
+    expect((await call('GET', `/api/boards/${a.board_id}/objects`)).status).toBe(401);
+  });
+});
