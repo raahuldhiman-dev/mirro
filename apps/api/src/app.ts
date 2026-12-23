@@ -291,6 +291,11 @@ export function buildApp(opts: AppOptions) {
   });
 
   // --- board members (owner only) ---
+  app.get('/api/boards/shared', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    return { boards: await repo.listSharedBoards(uid) };
+  });
   app.get<{ Params: { id: string } }>('/api/boards/:id/members', async (req, reply) => {
     const r = await boardRole(req, reply, req.params.id);
     if (!r) return;
@@ -305,6 +310,8 @@ export function buildApp(opts: AppOptions) {
     if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
     const user = await repo.findUserByEmail(p.data.email);
     if (!user) return reply.code(404).send({ error: 'user not found' });
+    if (user.id === r.actor)
+      return reply.code(409).send({ error: 'cannot change your own access' });
     await repo.setBoardMember(req.params.id, user.id, p.data.role);
     await repo.audit(r.actor, 'member.set', req.params.id, { user: user.id, role: p.data.role });
     return reply.code(200).send({ user_id: user.id, role: p.data.role });
@@ -317,6 +324,7 @@ export function buildApp(opts: AppOptions) {
       if (!canManageMembers(r.role)) return reply.code(403).send({ error: 'forbidden' });
       const uid = req.query.user_id ?? '';
       if (!UUID.test(uid)) return reply.code(400).send({ error: 'user_id required' });
+      if (uid === r.actor) return reply.code(409).send({ error: 'cannot change your own access' });
       const removed = await repo.removeBoardMember(req.params.id, uid);
       if (removed) await repo.audit(r.actor, 'member.remove', req.params.id, { user: uid });
       return removed ? { ok: true } : reply.code(404).send({ error: 'not a board member' });

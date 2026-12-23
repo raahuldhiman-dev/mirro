@@ -32,6 +32,8 @@ export interface Repo {
   /** Board-level role if set, else the user's workspace role. */
   boardRole(userId: string, boardId: string): Promise<Role | null>;
   listMembers(boardId: string): Promise<{ user_id: string; email: string; role: Role }[]>;
+  /** Boards someone else shared with this user (explicit board membership). */
+  listSharedBoards(userId: string): Promise<{ id: string; title: string; role: Role }[]>;
   setBoardMember(boardId: string, userId: string, role: Role): Promise<void>;
   removeBoardMember(boardId: string, userId: string): Promise<boolean>;
   audit(actor: string, action: string, boardId?: string, detail?: unknown): Promise<void>;
@@ -97,6 +99,11 @@ export class MemoryRepo implements Repo {
     return (
       b.members.get(userId) ?? this.workspaces.get(b.workspace_id)?.members.get(userId) ?? null
     );
+  }
+  async listSharedBoards(userId: string) {
+    return [...this.boards.values()]
+      .filter((b) => b.members.has(userId))
+      .map((b) => ({ id: b.id, title: b.title, role: b.members.get(userId)! }));
   }
   async listMembers(boardId: string) {
     const b = this.boards.get(boardId);
@@ -246,6 +253,14 @@ export class PgRepo implements Repo {
       [userId, boardId],
     );
     return (r.rows[0]?.role as Role) ?? null;
+  }
+  async listSharedBoards(userId: string) {
+    const r = await this.pool.query(
+      `SELECT b.id, b.title, bm.role FROM board_members bm JOIN boards b ON b.id = bm.board_id
+       WHERE bm.user_id = $1 AND NOT b.is_eval ORDER BY b.created_at DESC`,
+      [userId],
+    );
+    return r.rows;
   }
   async listMembers(boardId: string) {
     const r = await this.pool.query(

@@ -32,7 +32,7 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 - Single sync instance. Fine for the brief, not for scale.
 - `/internal/*` is on the public sync host, protected only by a secret.
 - scrypt instead of the planned argon2id; vanilla TS instead of React.
-- No pinch-zoom, no offline reload (no service worker), no sharing UI.
+- No pinch-zoom, no offline reload (no service worker). Sharing only works for people who already have an account (no email invitations).
 - The AI fallback engine is simple on purpose (keyword clustering); quality depends on the notes having shared words.
 - I used an AI coding assistant heavily; the README log lists what it did and the bugs the tests caught (PATCH defaults, presence clock, etc.).
 

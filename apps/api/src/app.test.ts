@@ -687,3 +687,93 @@ describe('input limits and headers', () => {
     expect((await call('GET', `/api/boards/${a.board_id}/objects`)).status).toBe(401);
   });
 });
+
+describe('sharing a board', () => {
+  const register = async (tag: string) => {
+    const email = `${tag}${RUN}${Math.random().toString(36).slice(2, 6)}@example.com`;
+    const r = (await (
+      await call('POST', '/api/auth/register', undefined, {
+        email,
+        password: 'correct horse battery',
+        name: tag,
+      })
+    ).json()) as { access_token: string };
+    return { email, token: r.access_token };
+  };
+
+  it('owner invites, changes and removes people; invitees see the board and get only their role', async () => {
+    const owner = await register('own');
+    const guest = await register('gst');
+    const ws = (await (
+      await call('POST', '/api/workspaces', owner.token, { name: 'W' })
+    ).json()) as { id: string };
+    const board = (await (
+      await call('POST', `/api/workspaces/${ws.id}/boards`, owner.token, { title: 'Shared board' })
+    ).json()) as { id: string };
+    const url = `/api/boards/${board.id}/members`;
+    const objUrl = `/api/boards/${board.id}/objects`;
+
+    // before sharing: no access, not listed
+    expect((await call('GET', objUrl, guest.token)).status).toBe(403);
+    expect(
+      (
+        (await (await call('GET', '/api/boards/shared', guest.token)).json()) as {
+          boards: unknown[];
+        }
+      ).boards,
+    ).toHaveLength(0);
+
+    // unknown email -> 404; bad role -> 400; not signed in -> 401
+    expect(
+      (await call('POST', url, owner.token, { email: 'nobody@example.com', role: 'viewer' }))
+        .status,
+    ).toBe(404);
+    expect((await call('POST', url, owner.token, { email: guest.email, role: 'god' })).status).toBe(
+      400,
+    );
+    expect(
+      (await call('POST', url, undefined, { email: guest.email, role: 'viewer' })).status,
+    ).toBe(401);
+
+    // invite as viewer: can read, cannot write, sees the board in "shared with me"
+    expect(
+      (await call('POST', url, owner.token, { email: guest.email, role: 'viewer' })).status,
+    ).toBe(200);
+    expect((await call('GET', objUrl, guest.token)).status).toBe(200);
+    expect((await call('POST', objUrl, guest.token, sticky)).status).toBe(403);
+    const shared = (await (await call('GET', '/api/boards/shared', guest.token)).json()) as {
+      boards: { id: string; role: string }[];
+    };
+    expect(shared.boards).toEqual([{ id: board.id, title: 'Shared board', role: 'viewer' }]);
+
+    // a viewer cannot manage members; the owner can list them
+    expect(
+      (await call('POST', url, guest.token, { email: owner.email, role: 'viewer' })).status,
+    ).toBe(403);
+    expect(
+      (
+        (await (await call('GET', url, owner.token)).json()) as { members: { email: string }[] }
+      ).members.map((m) => m.email),
+    ).toEqual([guest.email]);
+
+    // promote to editor: can now write
+    expect(
+      (await call('POST', url, owner.token, { email: guest.email, role: 'editor' })).status,
+    ).toBe(200);
+    expect((await call('POST', objUrl, guest.token, sticky)).status).toBe(201);
+
+    // the owner cannot lock themselves out of their own board
+    expect(
+      (await call('POST', url, owner.token, { email: owner.email, role: 'viewer' })).status,
+    ).toBe(409);
+
+    // remove: access gone
+    const members = (await (await call('GET', url, owner.token)).json()) as {
+      members: { user_id: string }[];
+    };
+    expect(
+      (await call('DELETE', `${url}?user_id=${members.members[0]!.user_id}`, owner.token)).status,
+    ).toBe(200);
+    expect((await call('GET', objUrl, guest.token)).status).toBe(403);
+  });
+});

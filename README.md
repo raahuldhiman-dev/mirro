@@ -46,21 +46,21 @@ Keyboard: `V` select, `N` sticky, `R` rectangle, `E` ellipse, `T` text, `C` conn
 
 ## Feature status
 
-| Feature                                                                                             | Status                                                                                                                 |
-| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Yjs sync server, per-board docs, read-only enforcement for viewer/commenter                         | done, tested                                                                                                           |
-| Persistence: append updates + snapshot compaction + restart recovery                                | done, tested on memory and Postgres stores                                                                             |
-| DB schema + migrations                                                                              | done, applied and exercised against Postgres 16                                                                        |
-| API: register/login, workspaces, boards, board members, ws-ticket                                   | done, tested (15 min access JWT + rotating httpOnly refresh cookie with reuse detection, logout)                       |
-| Test hooks `/api/eval/session`, `/api/boards/{id}/objects` (GET/POST/PATCH/DELETE)                  | done, contract-tested (roles, BOLA, forged/expired tokens, 60 concurrent writers)                                      |
-| Canvas: infinite pan/zoom, sticky/rect/ellipse/text/connector/frame, move, resize, inline text edit | done, browser-tested with 3 concurrent browsers                                                                        |
-| Roles in the UI (viewer read-only, commenter comments only, editor/owner edit)                      | done, browser-tested                                                                                                   |
-| Offline merge (IndexedDB replica + state-vector sync on reconnect)                                  | done, browser-tested incl. a real server outage. Reloading the page while offline is NOT supported (no service worker) |
-| Remote cursors, presence, undo/redo (own edits only), comments panel                                | done, browser-tested                                                                                                   |
-| Sharing UI (invite by email)                                                                        | API exists (`/api/boards/:id/members`), no UI                                                                          |
-| AI facilitator: cluster stickies, text to diagram, summarise (async worker, queue, retries)         | done, tested (unit, integration api+sync+worker, browser). Works with no key; Groq / Claude optional via `AI_PROVIDER` |
-| Security headers, CSP for the web app, fuzz test for the sync server                                | done, tested                                                                                                           |
-| Deployment                                                                                          | Dockerfile smoke-tested, runbook in `docs/07-deploy.md`; live URL goes here once deployed                              |
+| Feature                                                                                                              | Status                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Yjs sync server, per-board docs, read-only enforcement for viewer/commenter                                          | done, tested                                                                                                           |
+| Persistence: append updates + snapshot compaction + restart recovery                                                 | done, tested on memory and Postgres stores                                                                             |
+| DB schema + migrations                                                                                               | done, applied and exercised against Postgres 16                                                                        |
+| API: register/login, workspaces, boards, board members, ws-ticket                                                    | done, tested (15 min access JWT + rotating httpOnly refresh cookie with reuse detection, logout)                       |
+| Test hooks `/api/eval/session`, `/api/boards/{id}/objects` (GET/POST/PATCH/DELETE)                                   | done, contract-tested (roles, BOLA, forged/expired tokens, 60 concurrent writers)                                      |
+| Canvas: infinite pan/zoom, sticky/rect/ellipse/text/connector/frame, move, resize, inline text edit                  | done, browser-tested with 3 concurrent browsers                                                                        |
+| Roles in the UI (viewer read-only, commenter comments only, editor/owner edit)                                       | done, browser-tested                                                                                                   |
+| Offline merge (IndexedDB replica + state-vector sync on reconnect)                                                   | done, browser-tested incl. a real server outage. Reloading the page while offline is NOT supported (no service worker) |
+| Remote cursors, presence, undo/redo (own edits only), comments panel                                                 | done, browser-tested                                                                                                   |
+| Sharing: Share dialog (owner invites a registered user by email, changes role, removes) and a "Shared with you" list | done, tested (API contract + two-account browser test)                                                                 |
+| AI facilitator: cluster stickies, text to diagram, summarise (async worker, queue, retries)                          | done, tested (unit, integration api+sync+worker, browser). Works with no key; Groq / Claude optional via `AI_PROVIDER` |
+| Security headers, CSP for the web app, fuzz test for the sync server                                                 | done, tested                                                                                                           |
+| Deployment                                                                                                           | Dockerfile smoke-tested, runbook in `docs/07-deploy.md`; live URL goes here once deployed                              |
 
 ## Test logins
 

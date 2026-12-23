@@ -120,6 +120,8 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
   clear(root);
   document.title = 'Boards · Mirro';
   const list = el('ul', { class: 'board-list' });
+  const sharedList = el('ul', { class: 'board-list' });
+  const sharedTitle = el('h2', { class: 'section-title hidden' }, 'Shared with you');
   const msg = el('p', { class: 'error', role: 'alert' });
   let wsId = '';
 
@@ -132,6 +134,25 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
     wsId = wss[0]!.id;
     const boards = ((await authed('GET', `/api/workspaces/${wsId}/boards`)).boards ??
       []) as BoardRow[];
+    const shared = ((await authed('GET', '/api/boards/shared')).boards ?? []) as (BoardRow & {
+      role: string;
+    })[];
+    clear(sharedList);
+    sharedTitle.classList.toggle('hidden', !shared.length);
+    for (const b of shared) {
+      sharedList.append(
+        el(
+          'li',
+          {},
+          el(
+            'button',
+            { class: 'board-link', onclick: () => a.openBoard(b.id) },
+            b.title,
+            el('span', { class: 'role-tag' }, b.role),
+          ),
+        ),
+      );
+    }
     clear(list);
     if (!boards.length)
       list.append(el('li', { class: 'muted' }, 'No boards yet. Create your first one.'));
@@ -206,6 +227,8 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
       create,
       msg,
       list,
+      sharedTitle,
+      sharedList,
     ),
   );
   try {

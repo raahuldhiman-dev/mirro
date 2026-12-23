@@ -3,6 +3,7 @@ import { IndexeddbPersistence } from 'y-indexeddb';
 import { Awareness } from 'y-protocols/awareness';
 import { ApiError, SYNC_URL, boardCall, type BoardAuth } from './api.js';
 import { createAiPanel } from './ai.js';
+import { createSharePanel } from './share.js';
 import { CanvasController, type Tool } from './canvas.js';
 import { clear, el, icon } from './dom.js';
 import { BoardModel, CommentsModel } from './model.js';
@@ -259,6 +260,16 @@ export async function openBoard(
     ? createAiPanel(boardId, auth, () => ctl.fit(stage.clientWidth > 720 ? 380 : 0))
     : null;
 
+  const share = role === 'owner' ? createSharePanel(boardId, auth) : null;
+  // the two popovers share the top-right corner: opening one closes the other
+  ai?.button.addEventListener('click', () => {
+    if (!ai.panel.classList.contains('hidden')) share?.close();
+  });
+  share?.button.addEventListener('click', () => {
+    if (!share.panel.classList.contains('hidden') && ai && !ai.panel.classList.contains('hidden'))
+      ai.button.click();
+  });
+
   const bar = el(
     'header',
     { class: 'bar' },
@@ -280,6 +291,7 @@ export async function openBoard(
     el('button', { class: 'btn', 'aria-label': 'Zoom in', onclick: () => ctl.zoomBy(1.25) }, '+'),
     el('button', { class: 'btn', title: 'Fit all content (0)', onclick: () => ctl.fit() }, 'Fit'),
     ai?.button,
+    share?.button,
     commentsBtn,
   );
 
@@ -292,6 +304,7 @@ export async function openBoard(
     palette,
     commentsPanel,
     ai?.panel,
+    share?.panel,
   );
   root.append(shell);
 

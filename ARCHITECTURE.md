@@ -127,4 +127,4 @@ Full threat model: `docs/05-security.md`. In short: strict CORS allow-list, CSP 
 | AI changes cannot be undone with one click                | The undo stack is per user and local-origin only; the AI is a separate actor. Users delete the frames or use Ctrl+Z on their own edits      |
 | `/internal/*` shares the public host of `sync`            | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths |
 | Eval endpoint is public by contract                       | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                 |
-| Not built                                                 | Pinch-zoom, offline app shell (reloading while offline), sharing UI (the members API exists), email verification, MFA                       |
+| Not built                                                 | Pinch-zoom, offline app shell (reloading while offline), invitations to people without an account, email verification, MFA                  |
