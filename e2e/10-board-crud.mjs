@@ -33,7 +33,14 @@ export default async function run(page) {
   await page.getByRole('button', { name: 'Rename Alpha' }).first().click();
   await page.getByLabel('New board name').fill('Roadmap');
   await page.getByLabel('New board name').press('Enter');
-  await page.waitForSelector('.board-row .board-link');
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('.board-row .board-link')].some((n) =>
+        n.textContent.startsWith('Roadmap'),
+      ),
+    null,
+    { timeout: 8000 },
+  );
   const names = await page.locator('.board-row .board-link').allInnerTexts();
   check(
     'rename shows the new name',
