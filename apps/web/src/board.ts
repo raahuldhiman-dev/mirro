@@ -4,18 +4,23 @@ import { Awareness } from 'y-protocols/awareness';
 import { ApiError, SYNC_URL, boardCall, type BoardAuth } from './api.js';
 import { createAiPanel } from './ai.js';
 import { CanvasController, type Tool } from './canvas.js';
-import { clear, el } from './dom.js';
+import { clear, el, icon } from './dom.js';
 import { BoardModel, CommentsModel } from './model.js';
 import { SyncProvider, type Status, type Ticket } from './provider.js';
 
-const TOOLS: { tool: Tool; label: string; key: string; icon: string }[] = [
-  { tool: 'select', label: 'Select', key: 'V', icon: '↖' },
-  { tool: 'sticky', label: 'Sticky note', key: 'N', icon: '▤' },
-  { tool: 'rect', label: 'Rectangle', key: 'R', icon: '▭' },
-  { tool: 'ellipse', label: 'Ellipse', key: 'E', icon: '◯' },
-  { tool: 'text', label: 'Text', key: 'T', icon: 'T' },
-  { tool: 'connector', label: 'Connector', key: 'C', icon: '⤳' },
-  { tool: 'frame', label: 'Frame', key: 'F', icon: '▢' },
+const TOOLS: { tool: Tool; label: string; key: string; icon: string[] }[] = [
+  { tool: 'select', label: 'Select', key: 'V', icon: ['M5 3l14 8-6.2 1.8L11 19z'] },
+  { tool: 'sticky', label: 'Sticky note', key: 'N', icon: ['M5 4h14v11l-5 5H5z', 'M14 20v-5h5'] },
+  { tool: 'rect', label: 'Rectangle', key: 'R', icon: ['M4 6h16v12H4z'] },
+  { tool: 'ellipse', label: 'Ellipse', key: 'E', icon: ['M3 12a9 6 0 1 0 18 0a9 6 0 1 0-18 0'] },
+  { tool: 'text', label: 'Text', key: 'T', icon: ['M5 6V4h14v2', 'M12 4v16', 'M9 20h6'] },
+  {
+    tool: 'connector',
+    label: 'Connector',
+    key: 'C',
+    icon: ['M5 19c0-7 5-3 8-7s2-7 6-7', 'M15 4.5h4.5V9'],
+  },
+  { tool: 'frame', label: 'Frame', key: 'F', icon: ['M4 4h16v16H4z', 'M4 9h16'] },
 ];
 const COLORS = [
   '#fde68a',
@@ -136,7 +141,7 @@ export async function openBoard(
         disabled: !canEdit && t.tool !== 'select',
         onclick: () => ctl.setTool(t.tool),
       },
-      t.icon,
+      icon(...t.icon),
     );
     toolButtons.set(t.tool, b);
     toolbar.append(b);

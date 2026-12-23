@@ -163,13 +163,15 @@ export class CanvasController {
     const x2 = Math.max(...objs.map((o) => o.x + o.w));
     const y2 = Math.max(...objs.map((o) => o.y + o.h));
     const pad = 80;
+    const inset = this.width > 720 ? 76 : 0; // the floating tool rail covers the left edge on desktop
+    const usable = this.width - inset;
     const k = Math.min(
       1.5,
-      Math.max(0.1, Math.min(this.width / (x2 - x1 + pad * 2), this.height / (y2 - y1 + pad * 2))),
+      Math.max(0.1, Math.min(usable / (x2 - x1 + pad * 2), this.height / (y2 - y1 + pad * 2))),
     );
     this.vp = {
       k,
-      x: this.width / 2 - ((x1 + x2) / 2) * k,
+      x: inset + usable / 2 - ((x1 + x2) / 2) * k,
       y: this.height / 2 - ((y1 + y2) / 2) * k,
     };
     this.closeEditor();

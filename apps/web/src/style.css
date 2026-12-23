@@ -580,3 +580,306 @@ textarea {
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* ===== Design pass ===== */
+:root {
+  --accent: #4f46e5;
+  --accent-soft: #eef2ff;
+  --accent-line: #c7d2fe;
+  --bg: #f4f5fb;
+  --line: #e5e7f0;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(30, 27, 75, 0.1);
+  --shadow-lg: 0 18px 48px rgba(30, 27, 75, 0.16);
+}
+body {
+  font:
+    15px/1.45 'Inter',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(1000px 500px at 85% -10%, #e0e7ff 0%, transparent 60%),
+    radial-gradient(800px 400px at -10% 110%, #fce7f3 0%, transparent 55%), var(--bg);
+  background-attachment: fixed;
+}
+.logo {
+  display: inline-block;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='34' height='34' rx='10' fill='url(%23g)'/%3E%3Crect x='7' y='8' width='13' height='11' rx='2' fill='%23fde68a'/%3E%3Crect x='14' y='15' width='13' height='11' rx='2' fill='%23fff'/%3E%3C/svg%3E")
+    center / cover;
+}
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.btn {
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  font-weight: 500;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn.primary {
+  background: linear-gradient(180deg, #6366f1, #4f46e5);
+  border-color: #4338ca;
+  color: #fff;
+}
+.btn.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #6d70f3, #4f46e5);
+  border-color: #4338ca;
+}
+.link {
+  text-decoration: none;
+  font-weight: 500;
+}
+.link:hover {
+  text-decoration: underline;
+}
+
+/* sign-in + boards */
+.center-card {
+  max-width: 400px;
+  margin: 9vh auto 0;
+  padding: 32px;
+  gap: 14px;
+  border-radius: 20px;
+  border-color: rgba(229, 231, 240, 0.9);
+  box-shadow: var(--shadow-lg);
+}
+.center-card.wide {
+  max-width: 680px;
+}
+.center-card h1 {
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+}
+.tagline {
+  margin: -4px 0 6px;
+  color: var(--muted);
+}
+.center-card input {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #fbfbfe;
+}
+.center-card input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  background: #fff;
+}
+.center-card .btn.primary {
+  min-height: 42px;
+  font-size: 0.95rem;
+}
+.chips {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chips li {
+  font-size: 0.75rem;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.user {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.board-link {
+  display: block;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fff;
+  font-weight: 500;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+}
+.board-link::after {
+  content: '→';
+  position: absolute;
+  right: 16px;
+  color: var(--muted);
+}
+.board-link:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-md);
+}
+
+/* board chrome */
+.bar {
+  gap: 10px;
+  padding: 0 14px;
+  box-shadow:
+    0 1px 0 var(--line),
+    0 6px 18px rgba(30, 27, 75, 0.04);
+  position: relative;
+  z-index: 6;
+}
+.brand {
+  letter-spacing: -0.01em;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.badge.status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.badge.role {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.avatar {
+  width: 28px;
+  height: 28px;
+  box-shadow: var(--shadow-sm);
+}
+.board {
+  background: #fafbff;
+}
+.tools {
+  margin: 14px 0 14px 14px;
+  align-self: start;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  padding: 8px;
+  gap: 4px;
+  z-index: 4;
+}
+.tool {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  color: #475569;
+}
+.tool:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tool.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.35);
+}
+.palette {
+  left: 84px;
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+}
+.swatch {
+  width: 26px;
+  height: 26px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #cbd5e1;
+  transition: transform 0.12s;
+}
+.swatch:hover {
+  transform: scale(1.15);
+}
+.comments {
+  box-shadow: -10px 0 30px rgba(30, 27, 75, 0.06);
+}
+.comment {
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+}
+.comment.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.ai-panel {
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+}
+.ai-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ai-status[data-kind='work'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.editor {
+  border-radius: 6px;
+  box-shadow: var(--shadow-md);
+}
+@media (max-width: 720px) {
+  .tools {
+    margin: 0;
+    align-self: stretch;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 6px;
+  }
+  .palette {
+    left: 8px;
+  }
+  .center-card {
+    padding: 24px;
+  }
+}
+
+/* desktop: the tool rail floats over the canvas instead of taking a column */
+@media (min-width: 721px) {
+  .board {
+    grid-template-columns: 0 1fr auto;
+  }
+  .tools {
+    position: absolute;
+    top: calc(var(--bar) + 14px);
+    left: 14px;
+    margin: 0;
+  }
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand::before {
+  content: '';
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='34' height='34' rx='10' fill='url(%23g)'/%3E%3Crect x='7' y='8' width='13' height='11' rx='2' fill='%23fde68a'/%3E%3Crect x='14' y='15' width='13' height='11' rx='2' fill='%23fff'/%3E%3C/svg%3E")
+    center / cover;
+}

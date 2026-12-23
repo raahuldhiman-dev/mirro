@@ -81,14 +81,26 @@ export function showLogin(root: HTMLElement, onDone: (name: string) => void) {
         }
       },
     },
-    el('h1', {}, 'Mirro'),
-    el('p', { class: 'muted' }, 'Realtime collaborative whiteboard'),
+    el(
+      'div',
+      { class: 'brand-row' },
+      el('span', { class: 'logo', 'aria-hidden': 'true' }),
+      el('h1', {}, 'Mirro'),
+    ),
+    el('p', { class: 'tagline' }, 'Think together on an infinite canvas, even offline.'),
     name,
     email,
     pass,
     submit,
     msg,
     toggle,
+    el(
+      'ul',
+      { class: 'chips', 'aria-label': 'Highlights' },
+      el('li', {}, 'Realtime'),
+      el('li', {}, 'Works offline'),
+      el('li', {}, 'AI facilitator'),
+    ),
   );
   root.append(form);
   document.title = 'Sign in · Mirro';
@@ -168,10 +180,15 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
       el(
         'header',
         { class: 'row between' },
-        el('h1', {}, 'Your boards'),
+        el(
+          'div',
+          { class: 'brand-row' },
+          el('span', { class: 'logo', 'aria-hidden': 'true' }),
+          el('h1', {}, 'Your boards'),
+        ),
         el(
           'span',
-          {},
+          { class: 'user' },
           `${userName} `,
           el(
             'button',

@@ -50,6 +50,8 @@ export default async function run(page) {
         text: o.text,
       })),
     );
+  const rest = async () =>
+    (await fetch(`${API}/api/boards/${s.board_id}/objects`, { headers: H }).then(j)).objects;
   const count = async (t) => (await objs()).filter((o) => o.t === t).length;
   const box = await page.locator('canvas').boundingBox();
   const at = (x, y) => [box.x + x, box.y + y];
@@ -225,10 +227,13 @@ export default async function run(page) {
   await reset();
   await page.getByRole('button', { name: 'Group notes' }).click();
   await done();
+  // An LLM may pick a different number of groups each run, so compare with what the run itself reported.
+  const reported = await page.locator('.ai-result li').count();
+  const aiFrames = (await rest()).filter((o) => o.ai === 'cluster' && o.type === 'frame').length;
   check(
     'Cluster again: replaces, does not stack',
-    (await count('frame')) === f1,
-    `${f1} -> ${await count('frame')}`,
+    aiFrames === reported && reported >= 1,
+    `AI frames ${aiFrames}, groups reported ${reported}, first run had ${f1}`,
   );
   const c0 = await count('connector');
   await page
@@ -245,11 +250,11 @@ export default async function run(page) {
   await reset();
   await page.getByRole('button', { name: 'Write summary' }).click();
   await done();
-  const sum = (await objs()).filter((o) => o.text.startsWith('Board summary')).length;
+  const sum = (await rest()).filter((o) => o.ai === 'summary').length;
   await reset();
   await page.getByRole('button', { name: 'Write summary' }).click();
   await done();
-  const sum2 = (await objs()).filter((o) => o.text.startsWith('Board summary')).length;
+  const sum2 = (await rest()).filter((o) => o.ai === 'summary').length;
   check(
     'Summarise board: adds one summary sticky, second run replaces it',
     sum === 1 && sum2 === 1,
