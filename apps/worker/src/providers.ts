@@ -108,9 +108,10 @@ export function groqProvider(
   key: string,
   f: Fetch = fetch,
   model = process.env.GROQ_MODEL ?? 'openai/gpt-oss-120b',
+  name = 'groq',
 ): Provider {
   return {
-    name: 'groq',
+    name,
     async run(kind, input) {
       const { system, user } = buildPrompt(kind, input);
       const j = await post(
@@ -185,8 +186,13 @@ export function buildChain(env: NodeJS.ProcessEnv = process.env, f: Fetch = fetc
     .filter(Boolean);
   const chain: Provider[] = [];
   for (const n of names) {
-    if (n === 'groq' && env.GROQ_API_KEY) chain.push(groqProvider(env.GROQ_API_KEY, f));
-    else if (n === 'anthropic' && env.ANTHROPIC_API_KEY)
+    if (n === 'groq' && env.GROQ_API_KEY) {
+      const main = env.GROQ_MODEL ?? 'openai/gpt-oss-120b';
+      chain.push(groqProvider(env.GROQ_API_KEY, f, main));
+      // Groq counts quota per model: when the big one is rate-limited, a smaller one usually still answers
+      if (!env.GROQ_MODEL)
+        chain.push(groqProvider(env.GROQ_API_KEY, f, 'openai/gpt-oss-20b', 'groq-small'));
+    } else if (n === 'anthropic' && env.ANTHROPIC_API_KEY)
       chain.push(anthropicProvider(env.ANTHROPIC_API_KEY, f));
   }
   chain.push(fallbackProvider);

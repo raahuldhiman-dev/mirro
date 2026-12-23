@@ -126,7 +126,7 @@ describe('buildChain', () => {
         GROQ_API_KEY: 'k',
         ANTHROPIC_API_KEY: 'k2',
       } as NodeJS.ProcessEnv).map((p) => p.name),
-    ).toEqual(['groq', 'anthropic', 'fallback']);
+    ).toEqual(['groq', 'groq-small', 'anthropic', 'fallback']); // a smaller Groq model is tried when the main one is rate-limited
     expect(buildChain({} as NodeJS.ProcessEnv).map((p) => p.name)).toEqual(['fallback']);
   });
 });
