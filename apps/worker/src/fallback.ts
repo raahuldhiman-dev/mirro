@@ -149,10 +149,14 @@ function cleanNode(raw: string): { label: string; kind: 'rect' | 'ellipse' } | n
 
 /** "A -> B -> C", "A -[yes]-> B", one step per line, "(Start)" for terminators. */
 export function parseDiagram(text: string): DiagramOutput {
-  const lines = text
+  const raw = text
     .split(/\r?\n|;/)
     .map((l) => l.trim())
     .filter(Boolean);
+  // "Sign up, then verify email, then log in" works as a chain when there are no arrows at all
+  const lines = raw.some((l) => ARROW.test(l))
+    ? raw
+    : raw.flatMap((l) => l.split(/,?\s*\b(?:and\s+)?then\b\s*/i).filter((x) => x.trim()));
   const nodes = new Map<string, { key: string; label: string; kind: 'rect' | 'ellipse' }>();
   const edges: { from: string; to: string; label?: string }[] = [];
   const add = (raw: string) => {
@@ -186,6 +190,11 @@ export function parseDiagram(text: string): DiagramOutput {
     }
   }
   if (!nodes.size) throw new NonRetryableError('Could not find any boxes in that text');
+  if (nodes.size === 1 && !edges.length) {
+    throw new NonRetryableError(
+      'The built-in engine needs steps written like "Sign up -> Verify email -> (Done)", one per line, or "A, then B, then C". Free-form sentences need an LLM key (GROQ_API_KEY) on the worker.',
+    );
+  }
   const seen = new Set<string>();
   const uniq = edges.filter((e) => {
     const id = `${e.from}>${e.to}`;

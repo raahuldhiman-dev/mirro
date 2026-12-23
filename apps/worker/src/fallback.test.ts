@@ -105,3 +105,14 @@ describe('fallback summary', () => {
     expect(() => summarize([])).toThrow(NonRetryableError);
   });
 });
+
+describe('fallback diagram parser: natural language', () => {
+  it('understands "A, then B, then C"', () => {
+    const d = parseDiagram('Sign up, then verify email, then log in');
+    expect(d.nodes.map((n) => n.label)).toEqual(['Sign up', 'verify email', 'log in']);
+    expect(d.edges).toHaveLength(2);
+  });
+  it('tells the user what to do instead of drawing one useless box', () => {
+    expect(() => parseDiagram('Create a flow of URL shortner')).toThrow(/Sign up -> Verify email/);
+  });
+});
