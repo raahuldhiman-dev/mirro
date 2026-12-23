@@ -6,5 +6,6 @@
     "noEmit": true,
     "rootDir": "."
   },
-  "include": ["apps/api/src/app.test.ts", "apps/**/src/**/*.ts", "packages/*/src/**/*.ts"]
+  "include": ["apps/api/src/app.test.ts", "apps/**/src/**/*.ts", "packages/*/src/**/*.ts"],
+  "exclude": ["apps/web"]
 }

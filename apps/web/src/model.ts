@@ -1,0 +1,188 @@
+import * as Y from 'yjs';
+import type { Kind, Obj } from './geometry.js';
+
+/** Origin tag for edits made by this tab: only these are undoable (never other people's). */
+export const LOCAL = Symbol('local');
+
+export const DEFAULTS: Record<Kind, { w: number; h: number; color?: string }> = {
+  sticky: { w: 170, h: 130, color: '#fde68a' },
+  rect: { w: 170, h: 100 },
+  ellipse: { w: 170, h: 100 },
+  text: { w: 220, h: 44 },
+  connector: { w: 0, h: 0 },
+  frame: { w: 420, h: 300 },
+};
+
+/** Index of the longest common prefix/suffix, so a text edit becomes one small Y.Text change. */
+export function diffText(a: string, b: string) {
+  let s = 0;
+  while (s < a.length && s < b.length && a[s] === b[s]) s++;
+  let ea = a.length;
+  let eb = b.length;
+  while (ea > s && eb > s && a[ea - 1] === b[eb - 1]) {
+    ea--;
+    eb--;
+  }
+  return { index: s, del: ea - s, ins: b.slice(s, eb) };
+}
+
+/**
+ * Typed view over the `objects` Y.Map (id -> Y.Map of fields). Same shape the sync server's
+ * REST endpoints write, so objects created by the test hooks appear here live.
+ * Every mutation is a transaction tagged LOCAL.
+ */
+export class BoardModel {
+  readonly map: Y.Map<Y.Map<unknown>>;
+  readonly undo: Y.UndoManager;
+  private cache: Obj[] | null = null;
+  private listeners = new Set<() => void>();
+
+  constructor(readonly doc: Y.Doc) {
+    this.map = doc.getMap('objects') as Y.Map<Y.Map<unknown>>;
+    this.undo = new Y.UndoManager(this.map, {
+      trackedOrigins: new Set([LOCAL]),
+      captureTimeout: 400,
+    });
+    this.map.observeDeep(() => {
+      this.cache = null;
+      this.listeners.forEach((f) => f());
+    });
+  }
+
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  objects(): Obj[] {
+    if (this.cache) return this.cache;
+    const out: Obj[] = [];
+    this.map.forEach((m, id) => {
+      const t = m.get('text');
+      const type = m.get('type') as Kind;
+      if (!type) return;
+      out.push({
+        id,
+        type,
+        x: num(m.get('x')),
+        y: num(m.get('y')),
+        w: num(m.get('w')),
+        h: num(m.get('h')),
+        z: num(m.get('z')),
+        text: t instanceof Y.Text ? t.toString() : '',
+        color: str(m.get('color')),
+        from: str(m.get('from')),
+        to: str(m.get('to')),
+      });
+    });
+    return (this.cache = out);
+  }
+
+  get(id: string): Obj | undefined {
+    return this.objects().find((o) => o.id === id);
+  }
+
+  create(p: Partial<Obj> & { type: Kind; x: number; y: number }): string {
+    const id = crypto.randomUUID();
+    const d = DEFAULTS[p.type];
+    this.doc.transact(() => {
+      let z = 0;
+      this.map.forEach((m) => {
+        const mz = m.get('z');
+        if (typeof mz === 'number' && mz > z) z = mz;
+      });
+      const m = new Y.Map<unknown>();
+      this.map.set(id, m);
+      m.set('type', p.type);
+      m.set('x', p.x);
+      m.set('y', p.y);
+      m.set('w', p.w ?? d.w);
+      m.set('h', p.h ?? d.h);
+      m.set('z', z + 1);
+      const color = p.color ?? d.color;
+      if (color) m.set('color', color);
+      if (p.from) m.set('from', p.from);
+      if (p.to) m.set('to', p.to);
+      const t = new Y.Text();
+      m.set('text', t);
+      if (p.text) t.insert(0, p.text);
+    }, LOCAL);
+    return id;
+  }
+
+  /** Several field updates across several objects in ONE transaction (one network message). */
+  patchMany(patches: Map<string, Partial<Pick<Obj, 'x' | 'y' | 'w' | 'h' | 'color'>>>) {
+    this.doc.transact(() => {
+      for (const [id, p] of patches) {
+        const m = this.map.get(id);
+        if (!m) continue;
+        for (const [k, v] of Object.entries(p)) if (v !== undefined) m.set(k, v);
+      }
+    }, LOCAL);
+  }
+
+  setText(id: string, next: string) {
+    const m = this.map.get(id);
+    const t = m?.get('text');
+    if (!(t instanceof Y.Text)) return;
+    const cur = t.toString();
+    if (cur === next) return;
+    const d = diffText(cur, next);
+    this.doc.transact(() => {
+      if (d.del) t.delete(d.index, d.del);
+      if (d.ins) t.insert(d.index, d.ins);
+    }, LOCAL);
+  }
+
+  bringToFront(id: string) {
+    const m = this.map.get(id);
+    if (!m) return;
+    let z = 0;
+    this.map.forEach((o) => {
+      const mz = o.get('z');
+      if (typeof mz === 'number' && mz > z) z = mz;
+    });
+    if (num(m.get('z')) < z) this.doc.transact(() => m.set('z', z + 1), LOCAL);
+  }
+
+  remove(ids: string[]) {
+    this.doc.transact(() => ids.forEach((id) => this.map.delete(id)), LOCAL);
+  }
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+
+export interface Comment {
+  id: string;
+  objectId?: string;
+  author: string;
+  body: string;
+  ts: number;
+}
+
+/** Comments live in their own Y.Doc so commenters never need write access to board content. */
+export class CommentsModel {
+  readonly arr: Y.Array<Comment>;
+  private listeners = new Set<() => void>();
+  constructor(readonly doc: Y.Doc) {
+    this.arr = doc.getArray<Comment>('comments');
+    this.arr.observe(() => this.listeners.forEach((f) => f()));
+  }
+  onChange(fn: () => void) {
+    this.listeners.add(fn);
+  }
+  list(): Comment[] {
+    return this.arr.toArray();
+  }
+  add(author: string, body: string, objectId?: string) {
+    const c: Comment = {
+      id: crypto.randomUUID(),
+      author,
+      body: body.slice(0, 2000),
+      ts: Date.now(),
+    };
+    if (objectId) c.objectId = objectId;
+    this.arr.push([c]);
+  }
+}

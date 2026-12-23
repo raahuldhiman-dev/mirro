@@ -1,1 +1,11 @@
-{ "extends": "../../tsconfig.base.json", "compilerOptions": { "composite": false, "noEmit": true, "lib": ["ES2022", "DOM"], "moduleResolution": "Bundler", "module": "ESNext" }, "include": ["src"] }
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "lib": ["ES2022", "DOM"],
+    "moduleResolution": "Bundler",
+    "module": "ESNext"
+  },
+  "include": ["src"]
+}
