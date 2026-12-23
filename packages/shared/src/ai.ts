@@ -55,7 +55,10 @@ export type SummaryOutput = z.infer<typeof summaryOutput>;
 
 /** Request bodies for POST /api/boards/:id/ai/:kind */
 export const diagramParams = z.object({ text: z.string().trim().min(1).max(4000) });
-export const emptyParams = z.object({}).strict();
+/** Cluster / summary: optionally limited to the objects the user had selected. */
+export const selectionParams = z
+  .object({ ids: z.array(z.string().min(1).max(64)).max(500).optional() })
+  .strict();
 
 /**
  * Batch of changes the worker asks the sync service to apply in ONE Yjs transaction.

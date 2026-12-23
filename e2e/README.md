@@ -21,3 +21,5 @@ Run: `node <browser-automation>/browser.mjs http://localhost:5173/ --script e2e/
 For a node-only check of a deployed URL (no browser needed): `npm run smoke -- <api-url> <sync-url>`.
 
 `08-share.mjs`: two real accounts. The owner invites the guest from the Share dialog; the guest sees the board under "Shared with you" with only their role; promotion and removal take effect.
+
+`09-ai-selection.mjs`: select some notes, and Group notes / Write summary use only those; the AI panel says whether it is using the selection or the whole board.

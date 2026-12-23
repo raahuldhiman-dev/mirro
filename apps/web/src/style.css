@@ -1010,3 +1010,17 @@ body {
 .role-tag.plain {
   text-transform: none;
 }
+
+.ai-scope {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #475569;
+  background: #f1f5f9;
+}
+.ai-scope[data-mode='selection'] {
+  color: #3730a3;
+  background: #eef2ff;
+  font-weight: 600;
+}

@@ -75,11 +75,17 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
     };
     const plans: Plan[] = [];
     // Cluster and summary run once per separate flow on the board (see splitFlows).
-    const flows = splitFlows(objs)
-      .map((f) => f.filter((o) => !o.ai))
-      .filter((f) => f.length)
-      .sort((x, y) => y.length - x.length)
-      .slice(0, MAX_FLOWS);
+    const picked = Array.isArray((job.params as { ids?: unknown } | null)?.ids)
+      ? new Set((job.params as { ids: string[] }).ids)
+      : null;
+    // a selection is one flow by the user's own choice; otherwise the board is split into flows
+    const flows = picked?.size
+      ? [objs.filter((o) => picked.has(o.id) && o.type !== 'connector' && !o.ai)]
+      : splitFlows(objs)
+          .map((f) => f.filter((o) => !o.ai))
+          .filter((f) => f.length)
+          .sort((x, y) => y.length - x.length)
+          .slice(0, MAX_FLOWS);
     flows.sort((x, y) => Math.min(...x.map((o) => o.x)) - Math.min(...y.map((o) => o.x)));
 
     if (job.kind === 'cluster') {
@@ -168,7 +174,9 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
     const ops: BatchOp[] = [];
     const infos: Record<string, unknown>[] = [];
     // a re-run replaces the previous AI frames / summary stickies instead of stacking new ones
-    if (job.kind === 'cluster' || job.kind === 'summary') ops.push(...removeAi(objs, job.kind));
+    // (on a selection, earlier AI output elsewhere on the board is left alone)
+    if ((job.kind === 'cluster' || job.kind === 'summary') && !picked?.size)
+      ops.push(...removeAi(objs, job.kind));
     for (const pl of plans) {
       const res = await runChain(d.chain, job.kind, pl.input, pl.accept, d.sleep);
       engines.add(res.engine);

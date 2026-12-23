@@ -400,3 +400,31 @@ describe('boards with more than one flow', () => {
     expect(t.objs().filter((o) => o.ai === 'cluster')).toHaveLength(n);
   });
 });
+
+describe('AI actions on a selection', () => {
+  it('summary and cluster only touch the selected objects', async () => {
+    const t = setup(SIX);
+    const ids = t.objs().map((o) => o.id);
+    const chosen = ids.slice(0, 3);
+    await t.enqueue('summary', { ids: chosen });
+    await runOnce(t.deps());
+    const sum = t.objs().find((o) => o.ai === 'summary')!;
+    expect(sum).toBeTruthy();
+    // text of the unselected notes must not leak into the summary
+    expect(sum.text).not.toMatch(/Railway|pipeline|uptime/i);
+
+    await t.enqueue('cluster', { ids: chosen });
+    await runOnce(t.deps());
+    const moved = new Map(t.objs().map((o) => [o.id, o]));
+    const orig = new Map(
+      setup(SIX)
+        .objs()
+        .map((o, i) => [i, o]),
+    );
+    // unselected stickies stay exactly where they were
+    ids.slice(3).forEach((id, i) => {
+      expect(moved.get(id)!.x).toBe(orig.get(i + 3)!.x);
+      expect(moved.get(id)!.y).toBe(orig.get(i + 3)!.y);
+    });
+  });
+});

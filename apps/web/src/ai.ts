@@ -30,7 +30,12 @@ const GIVE_UP_MS = 3 * 60_000;
  * AI facilitator panel. The browser only enqueues a job and polls its status; the worker edits the
  * board through the sync service, so the result arrives like any other collaborator's change.
  */
-export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => void) {
+export function createAiPanel(
+  boardId: string,
+  auth: BoardAuth,
+  onDone: () => void,
+  getSelection: () => string[] = () => [],
+) {
   const status = el('p', { class: 'ai-status', role: 'status', 'aria-live': 'polite' });
   status.hidden = true;
   type Kind = 'work' | 'ok' | 'err' | 'info';
@@ -40,6 +45,16 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
     status.hidden = !text;
   };
   const result = el('div', { class: 'ai-result' });
+  const scope = el('p', { class: 'ai-scope' });
+  /** Tells the user what Group notes / Write summary will act on. */
+  const setSelectionCount = (n: number) => {
+    scope.textContent =
+      n > 0
+        ? `Group notes and Write summary use your ${n} selected object${n === 1 ? '' : 's'}.`
+        : 'Group notes and Write summary use the whole board. Select objects to limit them.';
+    scope.dataset.mode = n > 0 ? 'selection' : 'board';
+  };
+  setSelectionCount(0);
   const diagramText = el('textarea', {
     rows: '4',
     maxlength: '4000',
@@ -117,7 +132,13 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
   async function run(kind: 'cluster' | 'diagram' | 'summary') {
     if (busy) return;
     clear(result);
-    const body = kind === 'diagram' ? { text: diagramText.value } : {};
+    const ids = getSelection();
+    const body =
+      kind === 'diagram'
+        ? { text: diagramText.value }
+        : ids.length
+          ? { ids: ids.slice(0, 500) }
+          : {};
     if (kind === 'diagram' && !diagramText.value.trim()) {
       setStatus('Describe the diagram first.', 'err');
       return;
@@ -180,6 +201,7 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
         '×',
       ),
     ),
+    scope,
     status,
     result,
     card(
@@ -221,6 +243,7 @@ export function createAiPanel(boardId: string, auth: BoardAuth, onDone: () => vo
   return {
     panel,
     button,
+    setSelectionCount,
     dispose: () => window.clearTimeout(timer),
   };
 }

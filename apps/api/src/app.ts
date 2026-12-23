@@ -7,7 +7,7 @@ import {
   canRunAi,
   canWriteDoc,
   diagramParams,
-  emptyParams,
+  selectionParams,
   isAiKind,
   type AiJob,
   type AiJobStore,
@@ -407,7 +407,9 @@ export function buildApp(opts: AppOptions) {
       if (!canRunAi(r.role)) return reply.code(403).send({ error: 'forbidden' });
       const kind = req.params.kind;
       if (!isAiKind(kind)) return reply.code(404).send({ error: 'unknown ai action' });
-      const parsed = (kind === 'diagram' ? diagramParams : emptyParams).safeParse(req.body ?? {});
+      const parsed = (kind === 'diagram' ? diagramParams : selectionParams).safeParse(
+        req.body ?? {},
+      );
       if (!parsed.success) {
         return reply.code(400).send({ error: 'validation', issues: parsed.error.issues });
       }

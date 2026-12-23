@@ -257,7 +257,12 @@ export async function openBoard(
   commentsBtn.setAttribute('aria-pressed', 'false');
 
   const ai = canEdit
-    ? createAiPanel(boardId, auth, () => ctl.fit(stage.clientWidth > 720 ? 380 : 0))
+    ? createAiPanel(
+        boardId,
+        auth,
+        () => ctl.fit(stage.clientWidth > 720 ? 380 : 0),
+        () => [...ctl.selection],
+      )
     : null;
 
   const share = role === 'owner' ? createSharePanel(boardId, auth) : null;
@@ -322,6 +327,7 @@ export async function openBoard(
     onTool: (t) => toolButtons.forEach((b, k) => b.classList.toggle('active', k === t)),
     onSelection: (ids) => {
       palette.classList.toggle('hidden', !(canEdit && ids.length > 0));
+      ai?.setSelectionCount(ids.length);
       renderComments();
     },
   });
