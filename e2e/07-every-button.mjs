@@ -207,13 +207,16 @@ export default async function run(page) {
   );
   const done = () =>
     page.waitForFunction(
-      () => /^(Done|Failed)/.test(document.querySelector('.ai-status')?.textContent ?? ''),
+      () =>
+        /^(Done|Failed)/.test(
+          document.querySelector('.ai-panel:not(.share-panel) .ai-status')?.textContent ?? '',
+        ),
       null,
       { timeout: 30000 },
     );
   const reset = () =>
     page.evaluate(() => {
-      document.querySelector('.ai-status').textContent = 'idle';
+      document.querySelector('.ai-panel:not(.share-panel) .ai-status').textContent = 'idle';
     });
   await reset();
   await page.getByRole('button', { name: 'Group notes' }).click();
@@ -221,14 +224,15 @@ export default async function run(page) {
   const f1 = await count('frame');
   check(
     'Cluster stickies: creates frames',
-    (await page.locator('.ai-status').innerText()).startsWith('Done') && f1 >= 2,
-    await page.locator('.ai-status').innerText(),
+    (await page.locator('.ai-panel:not(.share-panel) .ai-status').innerText()).startsWith('Done') &&
+      f1 >= 2,
+    await page.locator('.ai-panel:not(.share-panel) .ai-status').innerText(),
   );
   await reset();
   await page.getByRole('button', { name: 'Group notes' }).click();
   await done();
   // An LLM may pick a different number of groups each run, so compare with what the run itself reported.
-  const reported = await page.locator('.ai-result li').count();
+  const reported = await page.locator('.ai-panel:not(.share-panel) .ai-result li').count();
   const aiFrames = (await rest()).filter((o) => o.ai === 'cluster' && o.type === 'frame').length;
   check(
     'Cluster again: replaces, does not stack',
