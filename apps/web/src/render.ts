@@ -260,8 +260,8 @@ function handles(ctx: CanvasRenderingContext2D, o: Obj, k: number) {
 }
 
 function badge(ctx: CanvasRenderingContext2D, o: Obj, n: number) {
-  const x = o.x + o.w - 4;
-  const y = o.y - 4;
+  const x = o.x + o.w - 2; // above the corner, clear of the resize handle
+  const y = o.y - 20;
   ctx.fillStyle = '#4f46e5';
   ctx.beginPath();
   ctx.arc(x, y, 11, 0, Math.PI * 2);
