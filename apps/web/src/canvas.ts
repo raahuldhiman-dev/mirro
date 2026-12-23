@@ -515,6 +515,11 @@ export class CanvasController {
       if (e.key === 'Escape') (t as HTMLElement).blur();
       return;
     }
+    if (mod && (e.key === 'a' || e.key === 'A')) {
+      e.preventDefault(); // otherwise the browser selects the whole page
+      this.select(m.objects().map((o) => o.id));
+      return;
+    }
     if (e.code === 'Space') {
       this.spaceDown = true;
       e.preventDefault();

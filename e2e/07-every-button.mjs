@@ -37,20 +37,18 @@ export default async function run(page) {
   );
   const objs = () =>
     page.evaluate(() =>
-      window.__mirro.model
-        .objects()
-        .map((o) => ({
-          id: o.id,
-          t: o.type,
-          x: o.x,
-          y: o.y,
-          w: o.w,
-          h: o.h,
-          color: o.color,
-          from: o.from,
-          to: o.to,
-          text: o.text,
-        })),
+      window.__mirro.model.objects().map((o) => ({
+        id: o.id,
+        t: o.type,
+        x: o.x,
+        y: o.y,
+        w: o.w,
+        h: o.h,
+        color: o.color,
+        from: o.from,
+        to: o.to,
+        text: o.text,
+      })),
     );
   const count = async (t) => (await objs()).filter((o) => o.t === t).length;
   const box = await page.locator('canvas').boundingBox();
@@ -98,6 +96,22 @@ export default async function run(page) {
     JSON.stringify(conn),
   );
   await page.locator('button[aria-label="Select"]').click();
+
+  // --- Ctrl+A selects every object and does not highlight the page ---
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+a');
+  await page.waitForTimeout(250);
+  const selected = await page.evaluate(() => window.__mirro.ctl.selection.size);
+  check(
+    'Ctrl+A selects all objects',
+    selected === (await objs()).length,
+    `${selected} of ${(await objs()).length}`,
+  );
+  check(
+    'Ctrl+A does not select page text',
+    (await page.evaluate(() => window.getSelection().toString())) === '',
+  );
+  await page.keyboard.press('Escape');
 
   // --- select + colour palette + Delete key ---
   await page.mouse.click(...at(775, 350 + 0)); // click inside the rect
