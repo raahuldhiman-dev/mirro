@@ -71,6 +71,7 @@ export function planCluster(stickies: (Box & { id: string })[], out: ClusterOutp
       h: fh,
       text: c.label,
       color,
+      ai: 'cluster',
     });
     c.stickyIds.forEach((id, j) => {
       ops.push({
@@ -191,6 +192,7 @@ export function planSummary(s: SummaryOutput, existing: Box[]): BatchOp[] {
       h: Math.min(900, 60 + lines * 22),
       text,
       color: '#bfdbfe',
+      ai: 'summary',
     },
   ];
 }

@@ -28,6 +28,8 @@ export interface BoardObject {
   h: number;
   z?: number;
   text: string;
+  /** Set on objects the AI created (cluster frames, summary sticky). */
+  ai?: string;
 }
 
 /** The worker never touches the Yjs doc directly: it reads and writes through the sync service. */
@@ -51,6 +53,10 @@ const clip = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n)
 const backoff = (attempts: number) => 2000 * 3 ** Math.max(0, attempts - 1);
 
 /** Runs one claimed job end to end and records the outcome. Never throws. */
+/** Delete ops for what an earlier run of the same AI action left behind. */
+const removeAi = (objs: BoardObject[], kind: 'cluster' | 'summary'): BatchOp[] =>
+  objs.filter((o) => o.ai === kind).map((o) => ({ op: 'delete' as const, id: o.id }));
+
 export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
   const log = d.log ?? (() => undefined);
   try {
@@ -61,7 +67,7 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
 
     if (job.kind === 'cluster') {
       const stickies = objs
-        .filter((o) => o.type === 'sticky' && o.text.trim())
+        .filter((o) => o.type === 'sticky' && !o.ai && o.text.trim())
         .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
         .slice(0, MAX_AI_STICKIES);
       if (stickies.length < 2)
@@ -70,7 +76,8 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
       toOps = (out) => {
         const clean = sanitizeClusters(out as ClusterOutput, new Set(stickies.map((s) => s.id)));
         return {
-          ops: planCluster(stickies, clean),
+          // a re-run replaces the previous AI frames instead of stacking new ones on top
+          ops: [...removeAi(objs, 'cluster'), ...planCluster(stickies, clean)],
           info: {
             clusters: clean.clusters.map((c) => ({ label: c.label, count: c.stickyIds.length })),
           },
@@ -92,12 +99,21 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
       };
     } else {
       const items = objs
-        .filter((o) => o.type !== 'connector' && o.text.trim())
+        .filter((o) => o.type !== 'connector' && !o.ai && o.text.trim())
         .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
         .slice(0, MAX_AI_STICKIES);
       if (!items.length) throw new NonRetryableError('The board has no text to summarise');
       input = { items: items.map((o) => ({ id: o.id, type: o.type, text: clip(o.text, 300) })) };
-      toOps = (out) => ({ ops: planSummary(out as SummaryOutput, objs), info: { summary: out } });
+      toOps = (out) => ({
+        ops: [
+          ...removeAi(objs, 'summary'),
+          ...planSummary(
+            out as SummaryOutput,
+            objs.filter((o) => o.ai !== 'summary'),
+          ),
+        ],
+        info: { summary: out },
+      });
     }
 
     const r = await runChain(d.chain, job.kind, input, accept, d.sleep);

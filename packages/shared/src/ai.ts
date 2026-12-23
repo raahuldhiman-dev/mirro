@@ -74,6 +74,12 @@ export const batchOp = z.discriminatedUnion('op', [
     color: z.string().max(32).optional(),
     from: z.string().max(80).optional(),
     to: z.string().max(80).optional(),
+    /** Marks objects the AI made, so a re-run can replace them (and never touches user objects). */
+    ai: z.enum(['cluster', 'summary']).optional(),
+  }),
+  z.object({
+    op: z.literal('delete'),
+    id: z.string().min(1).max(64),
   }),
   z.object({
     op: z.literal('patch'),

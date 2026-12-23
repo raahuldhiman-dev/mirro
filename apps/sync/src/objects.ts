@@ -41,7 +41,7 @@ export function serialize(id: string, m: Y.Map<unknown>) {
     type: m.get('type'),
     text: t instanceof Y.Text ? t.toString() : '',
   };
-  for (const k of [...SCALARS, 'z'] as const) {
+  for (const k of [...SCALARS, 'z', 'ai'] as const) {
     const v = m.get(k);
     if (v !== undefined) out[k] = v;
   }
@@ -139,11 +139,15 @@ export function applyBatch(doc: Y.Doc, body: BatchBody): BatchResult {
         obj.set('w', op.w ?? 170);
         obj.set('h', op.h ?? 120);
         if (op.color) obj.set('color', op.color);
+        if (op.ai) obj.set('ai', op.ai);
         const from = resolve(op.from);
         const to = resolve(op.to);
         if (from) obj.set('from', from);
         if (to) obj.set('to', to);
         setText(obj, op.text ?? '');
+      } else if (op.op === 'delete') {
+        // Only objects the AI itself created can be removed this way; user objects are never touched.
+        if (map.get(op.id)?.get('ai')) map.delete(op.id);
       } else {
         const obj = map.get(op.id);
         if (!obj) continue; // deleted since the worker read the board: skip, do not fail

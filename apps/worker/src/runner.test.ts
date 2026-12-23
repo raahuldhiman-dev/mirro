@@ -260,3 +260,55 @@ describe('queue rules', () => {
     expect(busy).toEqual({ ok: false, reason: 'busy' });
   });
 });
+
+describe('re-running AI actions replaces earlier output', () => {
+  it("cluster twice leaves one set of frames, and never deletes the user's own frame", async () => {
+    const t = setup(SIX);
+    createObject(t.doc, { type: 'frame', x: -500, y: -500, w: 200, h: 200, text: 'My own frame' });
+    await t.enqueue('cluster');
+    await runOnce(t.deps());
+    const first = t.objs().filter((o) => o.type === 'frame').length;
+    await t.enqueue('cluster');
+    await runOnce(t.deps());
+    const frames = t.objs().filter((o) => o.type === 'frame');
+    expect(frames.length).toBe(first); // not stacked
+    expect(frames.some((f) => f.text === 'My own frame')).toBe(true);
+    expect(t.objs().filter((o) => o.type === 'sticky')).toHaveLength(6);
+  });
+
+  it('summary twice leaves one summary sticky, and clustering ignores it', async () => {
+    const t = setup(SIX);
+    await t.enqueue('summary');
+    await runOnce(t.deps());
+    await t.enqueue('summary');
+    await runOnce(t.deps());
+    const summaries = () => t.objs().filter((o) => o.text.startsWith('Board summary'));
+    expect(summaries()).toHaveLength(1);
+    await t.enqueue('cluster');
+    await runOnce(t.deps());
+    const clustered = t
+      .objs()
+      .filter((o) => o.type === 'frame')
+      .flatMap((f) =>
+        t
+          .objs()
+          .filter(
+            (s) =>
+              s.type === 'sticky' &&
+              s.x >= f.x &&
+              s.x + s.w <= f.x + f.w &&
+              s.y >= f.y &&
+              s.y + s.h <= f.y + f.h,
+          ),
+      );
+    expect(clustered.some((s) => s.text.startsWith('Board summary'))).toBe(false);
+    expect(clustered).toHaveLength(6);
+  });
+
+  it('delete ops cannot remove objects the AI did not create', () => {
+    const doc = new Y.Doc();
+    const mine = createObject(doc, { type: 'sticky', x: 0, y: 0, w: 100, h: 100, text: 'mine' });
+    applyBatch(doc, { jobId: 'j1', ops: [{ op: 'delete', id: mine }] });
+    expect(listObjects(doc)).toHaveLength(1);
+  });
+});

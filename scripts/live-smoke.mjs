@@ -12,12 +12,19 @@ const skipAi = process.argv.includes('--no-ai');
 const api = (args[0] ?? 'http://localhost:4000').replace(/\/$/, '');
 const sync = (args[1] ?? 'http://localhost:4001').replace(/\/$/, '');
 
+process.on('uncaughtException', (e) => {
+  if (e.message !== 'smoke check failed') console.error(e);
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 200);
+});
+
 let n = 0;
 const ok = (name, cond, extra = '') => {
   n++;
   if (!cond) {
     console.error(`FAIL ${n}. ${name} ${extra}`);
-    process.exit(1);
+    process.exitCode = 1;
+    throw new Error('smoke check failed'); // exit code 1 without process.exit (avoids a libuv assertion on Windows)
   }
   console.log(`ok   ${n}. ${name}`);
 };
@@ -169,4 +176,3 @@ else {
 }
 
 console.log(`\nAll ${n} checks passed against ${api}`);
-process.exit(0);
