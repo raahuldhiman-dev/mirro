@@ -24,6 +24,7 @@ export const clusterOutput = z.object({
 export type ClusterOutput = z.infer<typeof clusterOutput>;
 
 export const diagramOutput = z.object({
+  title: z.string().trim().max(80).optional(),
   nodes: z
     .array(
       z.object({

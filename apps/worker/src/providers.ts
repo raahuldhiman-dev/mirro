@@ -31,14 +31,14 @@ export class ProviderError extends Error {
 const SCHEMAS: Record<AiKind, string> = {
   cluster: '{"clusters":[{"label":"short name","stickyIds":["id", "..."]}]}',
   diagram:
-    '{"nodes":[{"key":"unique-short-key","label":"text","kind":"rect|ellipse"}],"edges":[{"from":"key","to":"key","label":"optional"}]}',
+    '{"title":"short diagram title","nodes":[{"key":"unique-short-key","label":"text","kind":"rect|ellipse"}],"edges":[{"from":"key","to":"key","label":"optional"}]}',
   summary:
     '{"title":"...","themes":["..."],"decisions":["..."],"actions":["..."],"open_questions":["..."]}',
 };
 const TASKS: Record<AiKind, string> = {
   cluster:
     'Group the sticky notes into 2-8 themes. Every sticky id must appear in exactly one cluster. Use only ids you were given.',
-  diagram: `Turn the text into a flow diagram with at most 40 nodes. Edges must reference node keys.`,
+  diagram: `Turn the text into a clear flow diagram. Aim for 6-14 nodes (never more than 40) and give it a short title. Keep labels to 1-4 words. Use "ellipse" only for the start and the end. Phrase a decision as a question ("Paid?") and label its outgoing edges ("Yes", "No"). Show a retry or iteration as an edge back to the earlier step with a label. Edges must reference node keys.`,
   summary: 'Summarise the board: main themes, decisions made, action items, and open questions.',
 };
 

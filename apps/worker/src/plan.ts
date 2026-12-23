@@ -92,8 +92,11 @@ export function planCluster(
   return ops;
 }
 
-const NODE_W = 160;
-const NODE_H = 70;
+const NODE_W = 200;
+const NODE_H = 76;
+const ROW_GAP = 64;
+const SNAKE_AFTER = 6;
+const PER_BAND = 4;
 
 export function sanitizeDiagram(out: DiagramOutput): DiagramOutput {
   const nodes = new Map<string, DiagramOutput['nodes'][number]>();
@@ -107,43 +110,89 @@ export function sanitizeDiagram(out: DiagramOutput): DiagramOutput {
     seen.add(id);
     return true;
   });
-  return { nodes: [...nodes.values()], edges };
+  return { title: out.title ? clip(out.title, 80) : undefined, nodes: [...nodes.values()], edges };
 }
 
 /** Layered left-to-right layout. Cycles are tolerated (levels stop growing after n passes). */
-export function planDiagram(out: DiagramOutput, existing: Box[]): BatchOp[] {
+export function planDiagram(out: DiagramOutput, existing: Box[], fallbackTitle = ''): BatchOp[] {
   const d = sanitizeDiagram(out);
-  const level = new Map(d.nodes.map((n) => [n.key, 0]));
-  for (let pass = 0; pass < d.nodes.length; pass++) {
+  const keys = d.nodes.map((n) => n.key);
+  // Loops ("iterate", "retry") point back to an earlier step. They must not stretch the layout,
+  // so find them with a depth-first walk and ignore them when assigning levels.
+  const next = new Map(keys.map((k) => [k, [] as string[]]));
+  for (const e of d.edges) next.get(e.from)!.push(e.to);
+  const state = new Map<string, 1 | 2>();
+  const back = new Set<string>();
+  const visit = (k: string) => {
+    state.set(k, 1);
+    for (const t of next.get(k)!) {
+      if (state.get(t) === 1) back.add(`${k}>${t}`);
+      else if (!state.has(t)) visit(t);
+    }
+    state.set(k, 2);
+  };
+  const targets = new Set(d.edges.map((e) => e.to));
+  for (const k of [...keys.filter((k) => !targets.has(k)), ...keys]) if (!state.has(k)) visit(k);
+  const level = new Map(keys.map((k) => [k, 0]));
+  for (let pass = 0; pass < keys.length; pass++) {
     let changed = false;
     for (const e of d.edges) {
+      if (back.has(`${e.from}>${e.to}`)) continue;
       const want = level.get(e.from)! + 1;
-      if (want > level.get(e.to)! && want < d.nodes.length) {
+      if (want > level.get(e.to)!) {
         level.set(e.to, want);
         changed = true;
       }
     }
     if (!changed) break;
   }
+  const levels = Math.max(...level.values()) + 1;
+  const rows: string[][] = Array.from({ length: levels }, () => []);
+  for (const k of keys) rows[level.get(k)!]!.push(k);
+
   const b = bounds(existing);
-  const x0 = b ? b.maxX + 120 : 0;
+  const x0 = b ? b.maxX + 160 : 0;
   const y0 = b ? b.minY : 0;
-  const perLevel = new Map<number, number>();
-  for (const n of d.nodes)
-    perLevel.set(level.get(n.key)!, (perLevel.get(level.get(n.key)!) ?? 0) + 1);
-  const tallest = Math.max(...perLevel.values());
-  const seenInLevel = new Map<number, number>();
   const pos = new Map<string, { x: number; y: number }>();
-  for (const n of d.nodes) {
-    const l = level.get(n.key)!;
-    const idx = seenInLevel.get(l) ?? 0;
-    seenInLevel.set(l, idx + 1);
-    // each column is centred on the tallest one, so the flow reads as a balanced tree, not a staircase
-    const offset = idx - (perLevel.get(l)! - 1) / 2 + (tallest - 1) / 2;
-    pos.set(n.key, { x: x0 + l * (NODE_W + 90), y: y0 + offset * (NODE_H + 50) });
+  const GAP_X = 60;
+  if (levels <= SNAKE_AFTER) {
+    // short flow: top to bottom, each step is a row, branches sit side by side and are centred
+    const widest = Math.max(...rows.map((r) => r.length));
+    const fullW = widest * NODE_W + (widest - 1) * GAP_X;
+    rows.forEach((r, l) => {
+      const w = r.length * NODE_W + (r.length - 1) * GAP_X;
+      r.forEach((k, i) =>
+        pos.set(k, {
+          x: x0 + (fullW - w) / 2 + i * (NODE_W + GAP_X),
+          y: y0 + l * (NODE_H + ROW_GAP),
+        }),
+      );
+    });
+  } else {
+    // long flow: wrap into bands of PER_BAND steps, reading left to right, then right to left (a
+    // snake), so the line from one band to the next stays short instead of running off the page
+    const bandCount = Math.ceil(levels / PER_BAND);
+    let yBand = y0;
+    for (let band = 0; band < bandCount; band++) {
+      const inBand = rows.slice(band * PER_BAND, (band + 1) * PER_BAND);
+      const tallest = Math.max(...inBand.map((r) => r.length));
+      const bandH = tallest * NODE_H + (tallest - 1) * 40;
+      inBand.forEach((r, c) => {
+        const col = band % 2 ? PER_BAND - 1 - c : c;
+        const h = r.length * NODE_H + (r.length - 1) * 40;
+        r.forEach((k, i) =>
+          pos.set(k, {
+            x: x0 + col * (NODE_W + 90),
+            y: yBand + (bandH - h) / 2 + i * (NODE_H + 40),
+          }),
+        );
+      });
+      yBand += bandH + ROW_GAP;
+    }
   }
-  const hasIn = new Set(d.edges.map((e) => e.to));
-  const hasOut = new Set(d.edges.map((e) => e.from));
+  const forward = d.edges.filter((e) => !back.has(`${e.from}>${e.to}`));
+  const hasIn = new Set(forward.map((e) => e.to));
+  const hasOut = new Set(d.edges.map((e) => e.from)); // a loop back still means "not an end"
   // meaning-based colour: start green, end rose, decisions amber, steps blue
   const colorOf = (n: (typeof d.nodes)[number]) =>
     n.label.trim().endsWith('?')
@@ -153,17 +202,37 @@ export function planDiagram(out: DiagramOutput, existing: Box[]): BatchOp[] {
         : !hasOut.has(n.key)
           ? '#fecdd3'
           : '#dbeafe';
-  const ops: BatchOp[] = d.nodes.map((n) => ({
-    op: 'create',
-    key: `n_${n.key}`,
-    type: n.kind,
-    x: pos.get(n.key)!.x,
-    y: pos.get(n.key)!.y,
-    w: NODE_W,
-    h: NODE_H,
-    text: n.label,
-    color: colorOf(n),
-  }));
+  // the whole diagram sits in a titled frame: drag the frame and every step moves with it
+  const all = [...pos.values()];
+  const fx = Math.min(...all.map((q) => q.x)) - 40;
+  const fy = Math.min(...all.map((q) => q.y)) - 64;
+  const title = clip(out.title?.trim() || fallbackTitle || 'Diagram', 60);
+  const ops: BatchOp[] = [
+    {
+      op: 'create',
+      key: 'frame',
+      type: 'frame',
+      x: fx,
+      y: fy,
+      w: Math.max(...all.map((q) => q.x)) + NODE_W + 40 - fx,
+      h: Math.max(...all.map((q) => q.y)) + NODE_H + 40 - fy,
+      text: title,
+      color: '#eef2ff',
+    },
+  ];
+  ops.push(
+    ...d.nodes.map((n) => ({
+      op: 'create' as const,
+      key: `n_${n.key}`,
+      type: n.kind,
+      x: pos.get(n.key)!.x,
+      y: pos.get(n.key)!.y,
+      w: NODE_W,
+      h: NODE_H,
+      text: n.label,
+      color: colorOf(n),
+    })),
+  );
   for (const e of d.edges) {
     const a = pos.get(e.from)!;
     const c = pos.get(e.to)!;

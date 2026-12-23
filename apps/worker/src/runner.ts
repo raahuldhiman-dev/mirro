@@ -124,7 +124,7 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
         toOps: (out) => {
           const clean = sanitizeDiagram(out as DiagramOutput);
           return {
-            ops: planDiagram(clean, objs),
+            ops: planDiagram(clean, objs, clip(p.data.text, 60)),
             info: { nodes: clean.nodes.length, edges: clean.edges.length },
           };
         },

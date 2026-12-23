@@ -314,7 +314,7 @@ describe('re-running AI actions replaces earlier output', () => {
 });
 
 describe('diagram styling', () => {
-  it('colours start green, end rose, decisions amber, and centres columns', async () => {
+  it('colours start green, end rose, decisions amber, and centres each row', async () => {
     const t = setup();
     await t.enqueue('diagram', {
       text: '(Start) -> Valid? -[yes]-> Save -> (Done)\nValid? -[no]-> Error',
@@ -327,8 +327,33 @@ describe('diagram styling', () => {
     expect(by('Save').color).toBe('#dbeafe');
     expect(by('Done').color).toBe('#fecdd3');
     expect(by('Error').color).toBe('#fecdd3');
-    // the two branches after the decision sit symmetrically around its row
-    expect((by('Save').y + by('Error').y) / 2).toBeCloseTo(by('Valid?').y, 0);
+    // top to bottom; the two branches sit side by side, centred under the decision
+    expect(by('Save').y).toBe(by('Error').y);
+    expect(by('Save').y).toBeGreaterThan(by('Valid?').y);
+    expect((by('Save').x + by('Error').x) / 2).toBeCloseTo(by('Valid?').x, 0);
+  });
+
+  it('wraps a long chain into rows, keeps loops out of the layout, and frames the diagram', async () => {
+    const t = setup();
+    const steps = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+    await t.enqueue('diagram', { text: steps.join(' -> ') + '\nJ -[iterate]-> B' });
+    await runOnce(t.deps());
+    const all = t.objs();
+    const nodes = all.filter((o) => steps.includes(o.text));
+    const xs = new Set(nodes.map((o) => o.x));
+    expect(xs.size).toBeLessThanOrEqual(4); // 10 steps in a snake of 4 columns, not one long row
+    expect(new Set(nodes.map((o) => o.y)).size).toBe(3);
+    const frame = all.find((o) => o.type === 'frame')!;
+    expect(frame.text.length).toBeGreaterThan(0);
+    for (const n of nodes) {
+      expect(n.x).toBeGreaterThanOrEqual(frame.x);
+      expect(n.y).toBeGreaterThanOrEqual(frame.y);
+      expect(n.x + n.w).toBeLessThanOrEqual(frame.x + frame.w);
+      expect(n.y + n.h).toBeLessThanOrEqual(frame.y + frame.h);
+    }
+    // the loop is still drawn, and A stays the green start
+    expect(all.filter((o) => o.type === 'connector')).toHaveLength(10);
+    expect((all.find((o) => o.text === 'A') as { color?: string }).color).toBe('#a7f3d0');
   });
 });
 
