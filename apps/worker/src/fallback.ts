@@ -206,7 +206,59 @@ export function parseDiagram(text: string): DiagramOutput {
 }
 
 /** Extractive summary: rule-based buckets plus the fallback clustering for themes. */
-export function summarize(items: { id: string; type: string; text: string }[]): SummaryOutput {
+function summarizeProcess(
+  items: { type: string; text: string }[],
+  links: { from: string; to: string; label?: string }[],
+): SummaryOutput | null {
+  const steps = [...new Set(items.filter((i) => i.type !== 'frame').map((i) => i.text.trim()))];
+  const frame = items.find((i) => i.type === 'frame')?.text.trim();
+  const out = new Map<string, { to: string; label?: string }[]>();
+  const hasIn = new Set<string>();
+  for (const l of links) {
+    out.set(l.from, [...(out.get(l.from) ?? []), { to: l.to, label: l.label }]);
+    hasIn.add(l.to);
+  }
+  if (steps.length < 2) return null;
+  // walk from the start(s) in reading order; a step already seen (a loop) is not visited twice
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const walk = (k: string) => {
+    if (seen.has(k)) return;
+    seen.add(k);
+    order.push(k);
+    for (const e of out.get(k) ?? []) walk(e.to);
+  };
+  for (const k of [...steps.filter((x) => !hasIn.has(x)), ...steps]) walk(k);
+  const shown = order.slice(0, 8).join(' → ') + (order.length > 8 ? ' → …' : '');
+  const decisions = steps
+    .filter((q) => q.endsWith('?') && (out.get(q)?.length ?? 0) > 0)
+    .map(
+      (q) =>
+        `${q} ${out
+          .get(q)!
+          .map((e) => (e.label ? `${e.label}: ${e.to}` : e.to))
+          .join('; ')}`,
+    );
+  return {
+    title: frame || `Process: ${order[0]} to ${order[order.length - 1]}`,
+    themes: [
+      `Flow: ${shown}`,
+      `${steps.length} steps, ${decisions.length} decision point${decisions.length === 1 ? '' : 's'}`,
+    ],
+    decisions: decisions.slice(0, 8),
+    actions: [],
+    open_questions: [],
+  };
+}
+
+export function summarize(
+  items: { id: string; type: string; text: string }[],
+  links: { from: string; to: string; label?: string }[] = [],
+): SummaryOutput {
+  if (links.length) {
+    const p = summarizeProcess(items, links);
+    if (p) return p;
+  }
   const texts = items.map((i) => ({ ...i, text: i.text.trim() })).filter((i) => i.text);
   if (!texts.length) throw new NonRetryableError('The board has no text to summarise');
   const sentences = texts

@@ -10,6 +10,8 @@ export interface DiagramInput {
 }
 export interface SummaryInput {
   items: { id: string; type: string; text: string }[];
+  /** Arrows between items (by their text), so a diagram can be read as a process. */
+  links?: { from: string; to: string; label?: string }[];
 }
 export type AiInput = ClusterInput | DiagramInput | SummaryInput;
 
@@ -39,7 +41,14 @@ const TASKS: Record<AiKind, string> = {
   cluster:
     'Group the sticky notes into 2-8 themes. Every sticky id must appear in exactly one cluster. Use only ids you were given.',
   diagram: `Turn the text into a clear flow diagram and give it a short title. If the text already spells out the steps (arrows like "->", or "A, then B"), use exactly those steps and add nothing. Otherwise design a sensible flow of 6-14 nodes (never more than 40). Keep labels to 1-4 words. Use "ellipse" only for the start and the end. Phrase a decision as a question ("Paid?") and label its outgoing edges ("Yes", "No"). Show a retry or iteration as an edge back to the earlier step with a label. Edges must reference node keys.`,
-  summary: 'Summarise the board: main themes, decisions made, action items, and open questions.',
+  summary:
+    'Write a useful summary of the board for someone who has not seen it. Synthesise, do not copy labels. ' +
+    '"title": a specific title (what this board is about). "themes": 2-4 short phrases naming the main topics. ' +
+    '"decisions": only conclusions the board states as decided, never questions. "actions": concrete next steps, with the owner if one is named. ' +
+    '"open_questions": things left unresolved. Use empty arrays where there is nothing real to say. ' +
+    'If "links" are present the board is a flow diagram: make the first theme a one-sentence description of the whole process ' +
+    '(start to end), describe each branch point as "If <condition> then <outcome>, otherwise <outcome>" under decisions, ' +
+    'and put risks or gaps (steps with no failure path, unclear owners) under open_questions.',
 };
 
 /**
@@ -163,7 +172,8 @@ export const fallbackProvider: Provider = {
   async run(kind, input) {
     if (kind === 'cluster') return clusterStickies((input as ClusterInput).stickies);
     if (kind === 'diagram') return parseDiagram((input as DiagramInput).text);
-    return summarize((input as SummaryInput).items);
+    const si = input as SummaryInput;
+    return summarize(si.items, si.links);
   },
 };
 

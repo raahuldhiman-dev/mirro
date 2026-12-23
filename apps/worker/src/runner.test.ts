@@ -428,3 +428,19 @@ describe('AI actions on a selection', () => {
     });
   });
 });
+
+describe('summary of a flow diagram', () => {
+  it('describes the process and its branch points instead of repeating labels', async () => {
+    const t = setup();
+    await t.enqueue('diagram', {
+      text: '(Start) -> Valid? -[yes]-> Save -> (Done)\nValid? -[no]-> Fix input',
+    });
+    await runOnce(t.deps());
+    await t.enqueue('summary');
+    await runOnce(t.deps());
+    const sum = t.objs().find((o) => o.ai === 'summary')!;
+    expect(sum.text).toMatch(/Flow: Start → Valid\?/);
+    expect(sum.text).toMatch(/Valid\? yes: Save; no: Fix input/);
+    expect(sum.text).not.toMatch(/Actions:/); // nothing real to say, so no empty or copied list
+  });
+});

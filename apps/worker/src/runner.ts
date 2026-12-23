@@ -74,6 +74,19 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
       toOps: (output: unknown) => { ops: BatchOp[]; info: Record<string, unknown> };
     };
     const plans: Plan[] = [];
+    const byId = new Map(objs.map((o) => [o.id, o]));
+    /** The arrows inside one flow, written as step text -> step text (with the arrow's label). */
+    const linksOf = (flow: BoardObject[]) => {
+      const ids = new Set(flow.map((o) => o.id));
+      return objs
+        .filter((c) => c.type === 'connector' && c.from && c.to && ids.has(c.from) && ids.has(c.to))
+        .slice(0, 100)
+        .map((c) => ({
+          from: clip(byId.get(c.from!)!.text, 80),
+          to: clip(byId.get(c.to!)!.text, 80),
+          label: c.text.trim() ? clip(c.text, 40) : undefined,
+        }));
+    };
     // Cluster and summary run once per separate flow on the board (see splitFlows).
     const picked = Array.isArray((job.params as { ids?: unknown } | null)?.ids)
       ? new Set((job.params as { ids: string[] }).ids)
@@ -150,6 +163,7 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
       perFlow.forEach((f, fi) =>
         plans.push({
           input: {
+            links: linksOf(f.all),
             items: f.items.map((o) => ({ id: o.id, type: o.type, text: clip(o.text, 300) })),
           },
           toOps: (out) => {
