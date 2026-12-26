@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
 import { MemoryJobStore, MAX_ATTEMPTS, type AiKind } from '@mirro/shared';
-import { applyBatch, createObject, listObjects } from '../../sync/src/objects.js';
+import { applyBatch, applyAiComments, createObject, listObjects } from '../../sync/src/objects.js';
 import { fallbackProvider, type Provider } from './providers.js';
 import { processJob, runOnce, type BoardObject, type SyncClient } from './runner.js';
 
@@ -21,6 +21,7 @@ function setup(texts: string[] = []) {
       text,
     }),
   );
+  const comments = new Y.Doc();
   let failApply = 0;
   let applies = 0;
   const sync: SyncClient = {
@@ -31,6 +32,9 @@ function setup(texts: string[] = []) {
       applies++;
       if (failApply-- > 0) throw new Error('sync down');
       return applyBatch(doc, body);
+    },
+    async comment(_b, body) {
+      return applyAiComments(comments, body);
     },
   };
   const store = new MemoryJobStore();

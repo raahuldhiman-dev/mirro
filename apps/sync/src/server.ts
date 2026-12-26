@@ -8,6 +8,7 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import {
   canWriteDoc,
   batchBody,
+  commentsBody,
   createObjectSchema,
   isDocName,
   patchObjectSchema,
@@ -18,6 +19,7 @@ import type { DocManager, DocEntry } from './docs.js';
 import {
   BatchConflictError,
   BoardFullError,
+  applyAiComments,
   applyBatch,
   createObject,
   deleteObject,
@@ -89,6 +91,26 @@ export function createSyncServer(opts: ServerOptions) {
         url.pathname,
       );
     if (verM) return handleVersions(req, res, verM[1]!, verM[2]);
+    const comM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/comments$/.exec(url.pathname);
+    if (comM) {
+      const reply = (status: number, body: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      };
+      if (req.method !== 'POST') return reply(405, { error: 'method not allowed' });
+      const raw = await readBody(req, 100_000);
+      if (raw === null) return reply(413, { error: 'body too large' });
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(raw);
+      } catch {
+        return reply(400, { error: 'invalid json' });
+      }
+      const parsed = commentsBody.safeParse(parsedJson);
+      if (!parsed.success) return reply(400, { error: 'validation' });
+      const entry = await opts.docs.get(comM[1]!, 'comments');
+      return reply(200, applyAiComments(entry.doc, parsed.data));
+    }
     const applyM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/apply$/.exec(url.pathname);
     const m =
       applyM ??

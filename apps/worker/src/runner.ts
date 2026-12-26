@@ -6,12 +6,15 @@ import {
   type BatchBody,
   type BatchOp,
   type ClusterOutput,
+  type CommentsBody,
+  type CritiqueOutput,
   type DiagramOutput,
   type SummaryOutput,
 } from '@mirro/shared';
 import { NonRetryableError } from './fallback.js';
 import {
   planCluster,
+  planCritique,
   planDiagram,
   planSummary,
   bounds,
@@ -45,6 +48,7 @@ export interface SyncClient {
     boardId: string,
     body: BatchBody,
   ): Promise<{ applied: boolean; ids: Record<string, string> }>;
+  comment(boardId: string, body: CommentsBody): Promise<{ applied: boolean }>;
 }
 
 export interface RunnerDeps {
@@ -100,6 +104,11 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
           .sort((x, y) => y.length - x.length)
           .slice(0, MAX_FLOWS);
     flows.sort((x, y) => Math.min(...x.map((o) => o.x)) - Math.min(...y.map((o) => o.x)));
+
+    if (job.kind === 'critique') {
+      await reviewDesign(job, d, objs, picked, linksOf);
+      return;
+    }
 
     if (job.kind === 'cluster') {
       const isNote = (o: BoardObject) => o.type === 'sticky' && !!o.text.trim();
@@ -227,6 +236,42 @@ export async function processJob(job: AiJob, d: RunnerDeps): Promise<void> {
   }
 }
 
+/** The review only adds comments: it never moves, edits or creates anything on the board. */
+async function reviewDesign(
+  job: AiJob,
+  d: RunnerDeps,
+  objs: BoardObject[],
+  picked: Set<string> | null,
+  linksOf: (flow: BoardObject[]) => { from: string; to: string; label?: string }[],
+) {
+  const scope = objs.filter(
+    (o) => o.type !== 'connector' && !o.ai && (!picked?.size || picked.has(o.id)),
+  );
+  const items = scope.filter((o) => o.type !== 'frame' && o.text.trim()).slice(0, MAX_AI_STICKIES);
+  if (!items.length) throw new NonRetryableError('The board has no design to review');
+  const res = await runChain(
+    d.chain,
+    'critique',
+    {
+      links: linksOf(scope),
+      items: items.map((o) => ({ id: o.id, type: o.type, text: clip(o.text, 300) })),
+    },
+    undefined,
+    d.sleep,
+  );
+  const out = res.output as CritiqueOutput;
+  const comments = planCritique(out, new Set(items.map((o) => o.id)));
+  const applied = await d.sync.comment(job.boardId, { jobId: job.id, comments });
+  await d.store.complete(job.id, {
+    engine: res.engine,
+    skipped: res.skipped,
+    kind: job.kind,
+    applied: applied.applied,
+    overview: out.overview,
+    comments: comments.length,
+  });
+}
+
 /** Claims and processes at most one job. Returns false when the queue was empty. */
 export async function runOnce(d: RunnerDeps): Promise<boolean> {
   const job = await d.store.claim();
@@ -288,6 +333,11 @@ export function httpSyncClient(
       return (await call('POST', `/internal/boards/${boardId}/apply`, body)) as {
         applied: boolean;
         ids: Record<string, string>;
+      };
+    },
+    async comment(boardId, body) {
+      return (await call('POST', `/internal/boards/${boardId}/comments`, body)) as {
+        applied: boolean;
       };
     },
   };

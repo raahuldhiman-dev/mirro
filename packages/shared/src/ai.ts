@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { OBJECT_TYPES } from './objects.js';
 
-export const AI_KINDS = ['cluster', 'diagram', 'summary'] as const;
+export const AI_KINDS = ['cluster', 'diagram', 'summary', 'critique'] as const;
 export type AiKind = (typeof AI_KINDS)[number];
 export const isAiKind = (v: unknown): v is AiKind =>
   typeof v === 'string' && (AI_KINDS as readonly string[]).includes(v);
@@ -101,3 +101,33 @@ export const batchBody = z.object({
   ops: z.array(batchOp).max(MAX_BATCH_OPS),
 });
 export type BatchBody = z.infer<typeof batchBody>;
+
+/** Design review: findings become comments, pinned to the object they are about. */
+export const critiqueOutput = z.object({
+  overview: label(600),
+  findings: z
+    .array(
+      z.object({
+        targetId: z.string().max(64).optional(),
+        severity: z.enum(['high', 'medium', 'low']).catch('medium'),
+        text: label(500),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+export type CritiqueOutput = z.infer<typeof critiqueOutput>;
+
+/** What the worker asks the sync service to post into the board's comments doc. */
+export const commentsBody = z.object({
+  jobId: z.string().min(1).max(64),
+  comments: z
+    .array(
+      z.object({
+        objectId: z.string().min(1).max(64).optional(),
+        body: z.string().min(1).max(2000),
+      }),
+    )
+    .max(30),
+});
+export type CommentsBody = z.infer<typeof commentsBody>;

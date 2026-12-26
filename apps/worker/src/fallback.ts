@@ -289,3 +289,65 @@ export function summarize(
     open_questions: pick(/\?/),
   };
 }
+
+/** Rule-of-thumb design review, used when no model is available. */
+export function critique(
+  items: { id: string; type: string; text: string }[],
+  links: { from: string; to: string; label?: string }[] = [],
+) {
+  const parts = items.filter((i) => i.type !== 'frame' && i.text.trim());
+  if (!parts.length) throw new NonRetryableError('The board has no design to review');
+  const find = (re: RegExp) => parts.find((p) => re.test(p.text));
+  const findings: { targetId?: string; severity: 'high' | 'medium' | 'low'; text: string }[] = [];
+  const add = (severity: 'high' | 'medium' | 'low', text: string, targetId?: string) =>
+    findings.push({ severity, text, ...(targetId ? { targetId } : {}) });
+  const db = find(/\b(db|database|postgres|mysql|mongo|dynamo|storage)\b/i);
+  const client = find(/\b(client|user|browser|mobile)\b/i);
+  if (db && !find(/replica|standby|failover|backup/i))
+    add(
+      'high',
+      'Single database: if it fails, everything stops. Add a replica with failover and backups.',
+      db.id,
+    );
+  if (db && client && links.some((l) => l.from === client.text && l.to === db.text))
+    add(
+      'high',
+      'The client talks to the database directly. Put a service that enforces permissions in between.',
+      client.id,
+    );
+  if (db && !find(/cache|redis|memcache|cdn/i))
+    add('medium', 'No cache: every read reaches the database. Cache the hot reads.', db.id);
+  const service = find(/\b(api|service|server|backend|app)\b/i);
+  if (service && !find(/load ?balancer|gateway|ingress/i))
+    add(
+      'medium',
+      'Nothing spreads traffic over several instances. Add a load balancer and run at least two.',
+      service.id,
+    );
+  const slow = find(/email|notification|analytics|report|export|transcod/i);
+  if (slow && !find(/queue|kafka|sqs|pubsub|rabbit/i))
+    add(
+      'medium',
+      'Slow side work should not block requests. Hand it to a queue and a worker.',
+      slow.id,
+    );
+  if (links.length) {
+    const linked = new Set(links.flatMap((l) => [l.from, l.to]));
+    for (const p of parts.filter((p) => !linked.has(p.text)).slice(0, 3))
+      add('low', 'This is not connected to anything. Show what calls it, or remove it.', p.id);
+    const bare = links.filter((l) => !l.label).length;
+    if (bare) add('low', `${bare} arrow(s) have no label, so the data flow is unclear.`);
+  }
+  if (!find(/auth|login|identity|token/i))
+    add(
+      'medium',
+      'Authentication and rate limiting are not shown. Say where requests are checked.',
+      service?.id,
+    );
+  if (!find(/monitor|logging|metrics|alert|observab/i))
+    add('low', 'No monitoring or alerting is shown, so failures would be found by users.');
+  return {
+    overview: `Rule-based review of ${parts.length} components: ${findings.length} point(s) to look at.`,
+    findings: findings.slice(0, 8),
+  };
+}

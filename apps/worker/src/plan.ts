@@ -1,4 +1,10 @@
-import type { BatchOp, ClusterOutput, DiagramOutput, SummaryOutput } from '@mirro/shared';
+import type {
+  BatchOp,
+  ClusterOutput,
+  CritiqueOutput,
+  DiagramOutput,
+  SummaryOutput,
+} from '@mirro/shared';
 import { MAX_DIAGRAM_NODES } from '@mirro/shared';
 
 /**
@@ -347,4 +353,16 @@ export function poolSmallFlows<T>(flows: T[][], useful: (o: T) => boolean, min: 
   const big = flows.filter((f) => f.filter(useful).length >= min);
   const loose = flows.filter((f) => f.filter(useful).length < min).flat();
   return loose.some(useful) ? [...big, loose] : big;
+}
+
+/** Findings -> comments. A target the model invented is dropped, the finding is kept. */
+export function planCritique(out: CritiqueOutput, validIds: Set<string>) {
+  const tag = { high: '🔴 High', medium: '🟠 Medium', low: '🟡 Low' };
+  return [
+    { body: `Design review: ${clip(out.overview, 600)}` },
+    ...out.findings.map((f) => ({
+      body: `${tag[f.severity]}: ${clip(f.text, 500)}`,
+      ...(f.targetId && validIds.has(f.targetId) ? { objectId: f.targetId } : {}),
+    })),
+  ];
 }

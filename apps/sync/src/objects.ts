@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   MAX_OBJECTS_PER_BOARD,
   type BatchBody,
+  type CommentsBody,
   type CreateObjectInput,
   type PatchObjectInput,
 } from '@mirro/shared';
@@ -159,4 +160,33 @@ export function applyBatch(doc: Y.Doc, body: BatchBody): BatchResult {
     marks.set(body.jobId, true);
   }, AI_ORIGIN);
   return { applied: true, ids };
+}
+
+/**
+ * Posts AI review findings into the COMMENTS doc; the board content is never touched. A new review
+ * replaces the previous one's comments, except those a person replied to.
+ */
+export function applyAiComments(doc: Y.Doc, body: CommentsBody, now = Date.now()) {
+  const marks = doc.getMap('aijobs');
+  if (marks.has(body.jobId)) return { applied: false };
+  const arr = doc.getArray<{ id: string; ai?: boolean; parentId?: string }>('comments');
+  doc.transact(() => {
+    const replied = new Set(arr.toArray().map((c) => c.parentId));
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const c = arr.get(i);
+      if (c.ai && !replied.has(c.id)) arr.delete(i);
+    }
+    arr.push(
+      body.comments.map((c) => ({
+        id: randomUUID(),
+        author: 'AI reviewer',
+        ai: true,
+        body: c.body,
+        ts: now,
+        ...(c.objectId ? { objectId: c.objectId } : {}),
+      })),
+    );
+    marks.set(body.jobId, true);
+  }, AI_ORIGIN);
+  return { applied: true };
 }

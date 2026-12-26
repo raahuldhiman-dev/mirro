@@ -110,6 +110,8 @@ all clients see the new frames/shapes through the normal CRDT stream
 - **Limits.** 5 jobs/min per actor, 100/day per board, 200 stickies and 4000 characters of diagram text per job.
 - **Undoable for everyone.** The batch writes its job id to `aijobs` in the same transaction. Each editor's `Y.UndoManager` records a live remote update that touches `aijobs` as its own undo step (`model.ts`), so ↶ reverts it and syncs the revert to all. Initial load and reconnect catch-up are never recorded, and nor are other people's edits.
 
+**Design critique.** A fourth job kind sends the labelled shapes and arrows to the model and gets findings back, each with a severity and the id of the shape it is about (ids it invents are dropped). The worker posts them into the comments document through the sync service, so the board itself is never changed. Running it again replaces the earlier review's comments, except ones people replied to. Without a model, a rule-based reviewer covers the common gaps.
+
 ## 6. Data model (Postgres)
 
 `users`, `workspaces`, `memberships`, `boards` (`is_eval` flag), `board_members` (per-board role), `doc_updates`, `doc_snapshots`, `ai_jobs`, `refresh_tokens`, `audit_log`. Migrations are forward-only SQL files in `db/migrations`, applied by `scripts/migrate.mjs`. Board content is deliberately **not** relational: it is the Yjs binary in `doc_updates`/`doc_snapshots`.

@@ -263,6 +263,7 @@ export async function openBoard(
         auth,
         () => ctl.fit(stage.clientWidth > 720 ? 380 : 0),
         () => [...ctl.selection],
+        () => commentsBtn.click(),
       )
     : null;
 

@@ -1,6 +1,12 @@
-import { clusterOutput, diagramOutput, summaryOutput, type AiKind } from '@mirro/shared';
+import {
+  clusterOutput,
+  critiqueOutput,
+  diagramOutput,
+  summaryOutput,
+  type AiKind,
+} from '@mirro/shared';
 import type { ZodType } from 'zod';
-import { clusterStickies, parseDiagram, summarize } from './fallback.js';
+import { clusterStickies, critique, parseDiagram, summarize } from './fallback.js';
 
 export interface ClusterInput {
   stickies: { id: string; text: string }[];
@@ -36,6 +42,8 @@ const SCHEMAS: Record<AiKind, string> = {
     '{"title":"short diagram title","nodes":[{"key":"unique-short-key","label":"text","kind":"rect|ellipse"}],"edges":[{"from":"key","to":"key","label":"optional"}]}',
   summary:
     '{"title":"...","themes":["..."],"decisions":["..."],"actions":["..."],"open_questions":["..."]}',
+  critique:
+    '{"overview":"2-3 sentence verdict","findings":[{"targetId":"item id","severity":"high|medium|low","text":"problem and how to fix it"}]}',
 };
 const TASKS: Record<AiKind, string> = {
   cluster:
@@ -60,6 +68,13 @@ const TASKS: Record<AiKind, string> = {
     'If "links" are present the board is a flow diagram: make the first theme a one-sentence description of the whole process ' +
     '(start to end), describe each branch point as "If <condition> then <outcome>, otherwise <outcome>" under decisions, ' +
     'and put risks or gaps (steps with no failure path, unclear owners) under open_questions.',
+  critique:
+    'Critique this system design as a senior engineer reviewing it. "items" are the components and "links" are the ' +
+    'arrows between them. Give 3-8 findings, most severe first: single points of failure, missing caching, queues, ' +
+    'load balancing, replication, authentication, rate limiting or monitoring, scaling bottlenecks, wrong or missing ' +
+    'connections and data consistency risks. Each finding names the concrete problem and the fix in at most two ' +
+    'sentences. Set "targetId" to the id of the item it is about; omit it only if it is about the design as a whole. ' +
+    'Only report problems that apply to what is drawn.',
 };
 
 /**
@@ -185,6 +200,7 @@ export const fallbackProvider: Provider = {
     if (kind === 'cluster') return clusterStickies((input as ClusterInput).stickies);
     if (kind === 'diagram') return parseDiagram((input as DiagramInput).text);
     const si = input as SummaryInput;
+    if (kind === 'critique') return critique(si.items, si.links);
     return summarize(si.items, si.links);
   },
 };
@@ -214,6 +230,7 @@ const SCHEMA_BY_KIND: Record<AiKind, ZodType> = {
   cluster: clusterOutput,
   diagram: diagramOutput,
   summary: summaryOutput,
+  critique: critiqueOutput,
 };
 
 export interface ChainResult {

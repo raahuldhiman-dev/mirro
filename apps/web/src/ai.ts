@@ -12,6 +12,8 @@ interface Job {
     skipped?: string[];
     clusters?: { label: string; count: number }[];
     nodes?: number;
+    comments?: number;
+    overview?: string;
     edges?: number;
     summary?: {
       title?: string;
@@ -35,6 +37,7 @@ export function createAiPanel(
   auth: BoardAuth,
   onDone: () => void,
   getSelection: () => string[] = () => [],
+  showComments: () => void = () => undefined,
 ) {
   const status = el('p', { class: 'ai-status', role: 'status', 'aria-live': 'polite' });
   status.hidden = true;
@@ -89,6 +92,14 @@ export function createAiPanel(
           : 'The AI model was unavailable, so the simpler built-in engine was used.'
         : '';
     if (why) result.append(el('p', { class: 'muted' }, why));
+    if (job.kind === 'critique') {
+      result.append(
+        el('p', {}, r?.overview ?? ''),
+        el('p', { class: 'muted' }, `${r?.comments ?? 0} comments were added to the board.`),
+        el('button', { class: 'btn primary', onclick: showComments }, 'Read the comments'),
+      );
+      return;
+    }
     result.append(
       el('p', { class: 'muted' }, 'Not what you wanted? ↶ (Ctrl+Z) undoes it for everyone.'),
     );
@@ -121,7 +132,7 @@ export function createAiPanel(
       if (job.status === 'done' || job.status === 'failed') {
         setBusy(false);
         show(job);
-        if (job.status === 'done') onDone();
+        if (job.status === 'done' && job.kind !== 'critique') onDone();
         return;
       }
       setStatus(job.status === 'queued' ? 'Queued…' : `Working… (attempt ${job.attempts})`, 'work');
@@ -140,7 +151,7 @@ export function createAiPanel(
     timer = window.setTimeout(() => void poll(id, startedAt), POLL_MS);
   }
 
-  async function run(kind: 'cluster' | 'diagram' | 'summary') {
+  async function run(kind: 'cluster' | 'diagram' | 'summary' | 'critique') {
     if (busy) return;
     clear(result);
     const ids = getSelection();
@@ -175,7 +186,7 @@ export function createAiPanel(
     title: string,
     desc: string,
     label: string,
-    kind: 'cluster' | 'diagram' | 'summary',
+    kind: 'cluster' | 'diagram' | 'summary' | 'critique',
     extra?: Node,
   ) => {
     const b = el('button', { class: 'btn primary ai-run', onclick: () => void run(kind) }, label);
@@ -236,6 +247,13 @@ export function createAiPanel(
       'Decisions, actions and open questions.',
       'Write summary',
       'summary',
+    ),
+    card(
+      '!',
+      'Critique my system design',
+      'Reviews the diagram and leaves comments on the weak spots.',
+      'Review design',
+      'critique',
     ),
   );
   const button = el(
