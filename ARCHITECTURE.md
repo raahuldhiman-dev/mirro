@@ -87,7 +87,7 @@ Vanilla TypeScript and Canvas 2D (no React, no canvas library). The scene is sma
 - `model.ts`: thin typed wrapper around the Yjs docs; `render.ts`/`geometry.ts` are pure, unit-tested.
 - Text is drawn with `fillText`; DOM text goes through `textContent`; there is no `innerHTML` anywhere. CSP: `default-src 'self'`, no inline script, no inline style (`apps/web/public/_headers`).
 - `provider.ts`: a small Yjs provider written for this app because `y-websocket` cannot fetch a fresh single-use ticket per reconnect. It reconnects with exponential backoff and jitter and sends sync step 1/2 plus awareness.
-- Undo is a `Y.UndoManager` that tracks only the local origin, so undo never reverts a collaborator's (or the AI's) work.
+- Undo is a `Y.UndoManager` over your own edits and AI changes (§5), so it never reverts another person's work.
 - While offline the peers and cursors are hidden and the status says so; editing continues locally.
 
 ## 5. AI facilitator
@@ -108,6 +108,7 @@ all clients see the new frames/shapes through the normal CRDT stream
 - **Prompt-injection stance.** Board text is untrusted. It is passed as escaped JSON inside `<board_data>`, the system prompt says to treat it as data, the model has no tools, and its output must match a zod schema. Ids it returns are intersected with the ids that really exist, so a hijacked model can at worst mis-group notes; it cannot create arbitrary objects, change roles, or touch other boards.
 - **Atomic and idempotent apply.** The worker turns the answer into a batch of `create`/`patch` operations. `POST /internal/boards/:id/apply` applies it in a single Yjs transaction (clients never see half a cluster) and records the job id in `aijobs`; a retry after a crash is a no-op. Object caps are enforced inside the transaction.
 - **Limits.** 5 jobs/min per actor, 100/day per board, 200 stickies and 4000 characters of diagram text per job.
+- **Undoable for everyone.** The batch writes its job id to `aijobs` in the same transaction. Each editor's `Y.UndoManager` records a live remote update that touches `aijobs` as its own undo step (`model.ts`), so ↶ reverts it and syncs the revert to all. Initial load and reconnect catch-up are never recorded, and nor are other people's edits.
 
 ## 6. Data model (Postgres)
 
@@ -126,7 +127,7 @@ Full threat model: `docs/05-security.md`. In short: strict CORS allow-list, CSP 
 | Own canvas renderer and Yjs provider                      | More code than tldraw/y-websocket, but every line is explainable and the ticket flow needs it                                               |
 | scrypt instead of argon2id; vanilla TS instead of React   | Fewer native/runtime dependencies; both documented deviations from the first plan                                                           |
 | Field-level last-writer-wins for geometry                 | Concurrent moves of one object do not merge                                                                                                 |
-| AI changes cannot be undone with one click                | The undo stack is per user and local-origin only; the AI is a separate actor. Users delete the frames or use Ctrl+Z on their own edits      |
+| AI undo lives in each open tab                            | Every editor online when the AI result lands can undo it; someone who joins or reloads afterwards cannot (version history is not built)     |
 | `/internal/*` shares the public host of `sync`            | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths |
 | Eval endpoint is public by contract                       | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                 |
 | Requests reach `api` through the Cloudflare proxy         | Its IP rate limits see the proxy, so web visitors can share one bucket (register 10/min, eval sessions 120/min)                             |

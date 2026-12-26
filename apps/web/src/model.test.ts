@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
 import { BoardModel, CommentsModel, LOCAL, diffText } from './model.js';
+import { REMOTE_LIVE } from './provider.js';
 
 describe('diffText', () => {
   it('finds the smallest middle edit', () => {
@@ -88,5 +89,55 @@ describe('CommentsModel', () => {
     expect(c.list()).toHaveLength(1);
     expect(c.list()[0]!.body.length).toBe(2000);
     expect(c.list()[0]!.objectId).toBe('obj1');
+  });
+});
+
+describe('undoing an AI change', () => {
+  /** A server doc and two editors; live updates arrive the way SyncProvider applies them. */
+  function room() {
+    const server = new Y.Doc();
+    const tabs = [new Y.Doc(), new Y.Doc()];
+    const models = tabs.map((d) => new BoardModel(d));
+    server.on('update', (u: Uint8Array, from: unknown) => {
+      for (const d of tabs)
+        if (d !== from) Y.transact(d, () => Y.applyUpdate(d, u), REMOTE_LIVE, false);
+    });
+    for (const d of tabs)
+      d.on('update', (u: Uint8Array, o: unknown) => {
+        if (o !== REMOTE_LIVE) Y.applyUpdate(server, u, d);
+      });
+    /** What the sync service does for the worker: one transaction with the job id. */
+    const ai = (noteId: string) =>
+      server.transact(() => {
+        const objs = server.getMap('objects') as Y.Map<Y.Map<unknown>>;
+        objs.get(noteId)!.set('x', 500);
+        const frame = new Y.Map<unknown>();
+        objs.set('frame', frame);
+        frame.set('type', 'frame');
+        server.getMap('aijobs').set('job-1', true);
+      });
+    return { server, a: models[0]!, b: models[1]!, ai };
+  }
+
+  it('is undone for everyone by any editor, keeping their own work, and can be redone', () => {
+    const { a, b, ai } = room();
+    const note = a.create({ type: 'sticky', x: 1, y: 1 });
+    ai(note);
+    expect(b.get(note)!.x).toBe(500);
+    b.undo.undo(); // b did not ask for it, and can still undo it
+    for (const m of [a, b]) {
+      expect(m.get(note)!.x).toBe(1);
+      expect(m.get('frame')).toBeUndefined();
+    }
+    b.undo.redo();
+    expect(a.get(note)!.x).toBe(500);
+    expect(a.get('frame')).toBeDefined();
+  });
+
+  it("does not put another person's edit on the undo stack", () => {
+    const { a, b } = room();
+    a.create({ type: 'sticky', x: 1, y: 1 });
+    expect(b.objects()).toHaveLength(1);
+    expect(b.undo.undoStack).toHaveLength(0);
   });
 });

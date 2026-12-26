@@ -40,7 +40,18 @@ const SCHEMAS: Record<AiKind, string> = {
 const TASKS: Record<AiKind, string> = {
   cluster:
     'Group the sticky notes into 2-8 themes. Every sticky id must appear in exactly one cluster. Use only ids you were given.',
-  diagram: `Turn the text into a clear flow diagram and give it a short title. If the text already spells out the steps (arrows like "->", or "A, then B"), use exactly those steps and add nothing. Otherwise design a sensible flow of 6-14 nodes (never more than 40). Keep labels to 1-4 words. Use "ellipse" only for the start and the end. Phrase a decision as a question ("Paid?") and label its outgoing edges ("Yes", "No"). Show a retry or iteration as an edge back to the earlier step with a label. Edges must reference node keys.`,
+  diagram:
+    'Turn the text into a diagram and give it a short title. First decide what is being asked for. ' +
+    '(1) Steps already spelled out (arrows like "->", or "A, then B"): use exactly those steps and add nothing. ' +
+    '(2) The architecture or system design of a product ("design a chat app", "architecture of X"): draw the ' +
+    'RUNNING SYSTEM, never a project plan. Nodes are components such as clients, load balancer, API or services, ' +
+    'cache, database, queue, workers and external services; edges are requests or data flow with short labels ' +
+    '("GET /{code}", "read", "write", "publish"). No "Start" or "End" nodes, no tasks like "Design API" or "Deploy". ' +
+    'Use "ellipse" only for clients and external actors. ' +
+    '(3) Otherwise a process: a sensible flow with "ellipse" only for the start and the end, decisions phrased as ' +
+    'questions ("Paid?") with labelled outgoing edges ("Yes", "No"), and retries as a labelled edge back. ' +
+    'Use 6-14 nodes unless the steps are spelled out (never more than 40), labels of 1-4 words, and edges that ' +
+    'reference node keys.',
   summary:
     'Write a useful summary of the board for someone who has not seen it. Synthesise, do not copy labels. ' +
     '"title": a specific title (what this board is about). "themes": 2-4 short phrases naming the main topics. ' +

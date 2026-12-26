@@ -1,7 +1,8 @@
 import * as Y from 'yjs';
 import type { Kind, Obj } from './geometry.js';
+import { REMOTE_LIVE } from './provider.js';
 
-/** Origin tag for edits made by this tab: only these are undoable (never other people's). */
+/** Origin tag for edits made by this tab. Undo covers these and AI changes, never a person's. */
 export const LOCAL = Symbol('local');
 
 export const DEFAULTS: Record<Kind, { w: number; h: number; color?: string }> = {
@@ -37,11 +38,28 @@ export class BoardModel {
   private cache: Obj[] | null = null;
   private listeners = new Set<() => void>();
 
-  constructor(readonly doc: Y.Doc) {
+  /** `canEdit`: editors can undo AI changes; a read-only tab must never alter its own copy. */
+  constructor(
+    readonly doc: Y.Doc,
+    canEdit = true,
+  ) {
     this.map = doc.getMap('objects') as Y.Map<Y.Map<unknown>>;
+    // The AI's batch also writes its job id to `aijobs` in the same transaction: that marks it.
+    const jobs = doc.getMap('aijobs');
+    const isAi = (t: Y.Transaction) =>
+      canEdit && t.origin === REMOTE_LIVE && (t.changed as Map<unknown, unknown>).has(jobs);
     this.undo = new Y.UndoManager(this.map, {
-      trackedOrigins: new Set([LOCAL]),
+      trackedOrigins: new Set([LOCAL, REMOTE_LIVE]),
+      captureTransaction: (t) => {
+        if (t.origin !== REMOTE_LIVE) return true;
+        if (!isAi(t)) return false; // another person's edit
+        this.undo.stopCapturing(); // the AI change is its own undo step
+        return true;
+      },
       captureTimeout: 400,
+    });
+    doc.on('afterTransaction', (t: Y.Transaction) => {
+      if (isAi(t)) this.undo.stopCapturing();
     });
     this.map.observeDeep(() => {
       this.cache = null;

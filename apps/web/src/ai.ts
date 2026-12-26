@@ -89,6 +89,9 @@ export function createAiPanel(
           : 'The AI model was unavailable, so the simpler built-in engine was used.'
         : '';
     if (why) result.append(el('p', { class: 'muted' }, why));
+    result.append(
+      el('p', { class: 'muted' }, 'Not what you wanted? ↶ (Ctrl+Z) undoes it for everyone.'),
+    );
     if (job.kind === 'cluster' && r?.clusters) {
       result.append(
         el('ul', {}, ...r.clusters.map((c) => el('li', {}, `${c.label} (${c.count})`))),
@@ -222,7 +225,7 @@ export function createAiPanel(
     card(
       '⇢',
       'Text to diagram',
-      'Write steps with arrows, or "A, then B, then C".',
+      'Ask for a system architecture, or write steps with arrows.',
       'Draw diagram',
       'diagram',
       diagramText,

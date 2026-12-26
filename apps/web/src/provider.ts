@@ -4,6 +4,9 @@ import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 
+/** Origin of an edit someone else made just now (not the initial load or a reconnect catch-up). */
+export const REMOTE_LIVE = Symbol('remote-live');
+
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 
@@ -97,7 +100,13 @@ export class SyncProvider {
       if (type === MSG_SYNC) {
         const enc = encoding.createEncoder();
         encoding.writeVarUint(enc, MSG_SYNC);
-        const sub = syncProtocol.readSyncMessage(dec, enc, this.o.doc, this);
+        const apply = () => syncProtocol.readSyncMessage(dec, enc, this.o.doc, this);
+        let sub: number;
+        if (decoding.peekVarUint(dec) === syncProtocol.messageYjsUpdate) {
+          // the outer transaction's origin wins, so the model can tell live edits from catch-up
+          sub = syncProtocol.messageYjsUpdate;
+          Y.transact(this.o.doc, apply, REMOTE_LIVE, false);
+        } else sub = apply();
         if (sub === syncProtocol.messageYjsSyncStep2 && !this.synced) {
           this.synced = true;
           this.o.onStatus?.(this.status, true);
@@ -148,7 +157,7 @@ export class SyncProvider {
   };
 
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === this || this.o.readOnly) return;
+    if (origin === this || origin === REMOTE_LIVE || this.o.readOnly) return;
     if (this.ws?.readyState !== WebSocket.OPEN) return; // offline: stays in the local doc, merged on reconnect
     const enc = encoding.createEncoder();
     encoding.writeVarUint(enc, MSG_SYNC);

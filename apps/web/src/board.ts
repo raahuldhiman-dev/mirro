@@ -96,7 +96,7 @@ export async function openBoard(
     new Promise((r) => setTimeout(r, 1500)),
   ]);
 
-  const model = new BoardModel(contentDoc);
+  const model = new BoardModel(contentDoc, canEdit);
   const comments = new CommentsModel(commentsDoc);
   const awareness = new Awareness(contentDoc);
   const myName = userName ?? `Guest (${ROLE_LABEL[role] ?? role})`;
