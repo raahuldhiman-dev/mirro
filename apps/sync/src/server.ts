@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
@@ -95,6 +95,13 @@ export function createSyncServer(opts: ServerOptions) {
         url.pathname,
       );
     if (verM) return handleVersions(req, res, verM[1]!, verM[2]);
+    const stateM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/state$/.exec(url.pathname);
+    if (stateM) {
+      if (req.method !== 'GET') return void res.writeHead(405).end();
+      const { doc } = await opts.docs.get(stateM[1]!, 'content');
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return void res.end(Buffer.from(Y.encodeStateAsUpdate(doc)));
+    }
     const conM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/connections$/.exec(url.pathname);
     if (conM) {
       if (req.method !== 'DELETE') return void res.writeHead(405).end();

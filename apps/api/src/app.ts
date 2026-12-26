@@ -1,5 +1,7 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { z } from 'zod';
 import {
   ROLES,
@@ -36,6 +38,7 @@ export interface AppOptions {
   fetchImpl?: typeof fetch;
 }
 
+const gzipAsync = promisify(gzip);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_TTL = 15 * 60; // short; the httpOnly refresh cookie renews it
 const REFRESH_TTL = 30 * 24 * 60 * 60;
@@ -402,6 +405,24 @@ export function buildApp(opts: AppOptions) {
     if (!r) return;
     const s = await sync('GET', objPath(req.params.id));
     return reply.code(s.status).send(s.body);
+  });
+
+  // The whole board as one Yjs update, gzipped: a browser downloads it while its WebSocket is
+  // still connecting, so the socket only has to carry what changed in between.
+  app.get<{ Params: { id: string } }>('/api/boards/:id/state', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    const res = await doFetch(`${opts.syncUrl}/internal/boards/${req.params.id}/state`, {
+      headers: { 'x-internal-secret': opts.internalSecret },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return reply.code(502).send({ error: 'board state unavailable' });
+    let body: Buffer = Buffer.from(await res.arrayBuffer());
+    if (/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) {
+      body = await gzipAsync(body);
+      reply.header('content-encoding', 'gzip');
+    }
+    return reply.type('application/octet-stream').send(body);
   });
 
   app.post<{ Params: { id: string } }>('/api/boards/:id/objects', async (req, reply) => {

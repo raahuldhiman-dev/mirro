@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { Awareness } from 'y-protocols/awareness';
-import { ApiError, SYNC_URL, boardCall, type BoardAuth } from './api.js';
+import { ApiError, SYNC_URL, boardCall, boardState, type BoardAuth } from './api.js';
 import { createAiPanel } from './ai.js';
 import { createSharePanel } from './share.js';
 import { createHistoryPanel } from './history.js';
@@ -10,7 +10,7 @@ import { createCommentsPanel } from './comments.js';
 import { createNotificationBell } from './notifications.js';
 import { clear, el, icon } from './dom.js';
 import { BoardModel, CommentsModel } from './model.js';
-import { SyncProvider, type Status, type Ticket } from './provider.js';
+import { SNAPSHOT, SyncProvider, type Status, type Ticket } from './provider.js';
 
 const TOOLS: { tool: Tool; label: string; key: string; icon: string[] }[] = [
   { tool: 'select', label: 'Select', key: 'V', icon: ['M5 3l14 8-6.2 1.8L11 19z'] },
@@ -66,6 +66,9 @@ export async function openBoard(
     return { destroy() {} };
   };
 
+  // Start downloading the board at once, alongside the ticket and the socket.
+  const download = boardState(auth, boardId);
+
   // The first ticket also tells us our role. It is reused for the first content connection.
   let first: Ticket | null = null;
   try {
@@ -98,6 +101,10 @@ export async function openBoard(
     Promise.all([idbContent.whenSynced, idbComments.whenSynced]),
     new Promise((r) => setTimeout(r, 1500)),
   ]);
+
+  const loaded = download.then((update) => {
+    if (update) Y.applyUpdate(contentDoc, update, SNAPSHOT);
+  });
 
   const model = new BoardModel(contentDoc, canEdit);
   const comments = new CommentsModel(commentsDoc);
@@ -409,6 +416,7 @@ export async function openBoard(
     getTicket: contentTicket,
     awareness,
     readOnly: !canEdit,
+    ready: loaded,
     onStatus: (s, synced) => {
       contentStatus = s;
       contentSynced = synced;
@@ -425,8 +433,17 @@ export async function openBoard(
     readOnly: !canComment,
   });
   const providers = [content, commentsProv];
-  providers.forEach((p) => p.connect());
-  if (!first && model.objects().length) setTimeout(() => ctl.fit(), 50); // offline cold start from IndexedDB
+  content.connect();
+  // comments wait for the board, so they do not compete with it for a slow connection
+  void loaded.finally(() => commentsProv.connect());
+  // show what we already have (download or IndexedDB) without waiting for the socket
+  void loaded.finally(() => {
+    updateHint();
+    if (!fitted && model.objects().length) {
+      fitted = true;
+      ctl.fit();
+    }
+  });
 
   // ---- presence ----
   function renderPresence() {

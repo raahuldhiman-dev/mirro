@@ -7,6 +7,9 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 /** Origin of an edit someone else made just now (not the initial load or a reconnect catch-up). */
 export const REMOTE_LIVE = Symbol('remote-live');
 
+/** Origin of the board state downloaded over HTTP: the server has it, so never send it back. */
+export const SNAPSHOT = Symbol('snapshot');
+
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 
@@ -27,6 +30,8 @@ export interface ProviderOptions {
   getTicket: () => Promise<Ticket>;
   awareness?: awarenessProtocol.Awareness;
   readOnly?: boolean;
+  /** Ask the server for missing changes only after this settles (a state download in flight). */
+  ready?: Promise<unknown>;
   onStatus?: (s: Status, synced: boolean) => void;
 }
 
@@ -80,10 +85,15 @@ export class SyncProvider {
       this.synced = false;
       // Ask the server for what we lack; it answers step2, and also sends its own step1 so we
       // reply with what it lacks (that is how offline edits reach the server).
-      const enc = encoding.createEncoder();
-      encoding.writeVarUint(enc, MSG_SYNC);
-      syncProtocol.writeSyncStep1(enc, this.o.doc);
-      ws.send(encoding.toUint8Array(enc));
+      const ask = () => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const enc = encoding.createEncoder();
+        encoding.writeVarUint(enc, MSG_SYNC);
+        syncProtocol.writeSyncStep1(enc, this.o.doc);
+        ws.send(encoding.toUint8Array(enc));
+      };
+      if (this.o.ready) void this.o.ready.finally(ask);
+      else ask();
       const aw = this.o.awareness;
       if (aw && aw.getLocalState() !== null) {
         const e = encoding.createEncoder();
@@ -157,7 +167,7 @@ export class SyncProvider {
   };
 
   private onDocUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === this || origin === REMOTE_LIVE || this.o.readOnly) return;
+    if (origin === this || origin === REMOTE_LIVE || origin === SNAPSHOT || this.o.readOnly) return;
     if (this.ws?.readyState !== WebSocket.OPEN) return; // offline: stays in the local doc, merged on reconnect
     const enc = encoding.createEncoder();
     encoding.writeVarUint(enc, MSG_SYNC);

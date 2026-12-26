@@ -92,7 +92,7 @@ Vanilla TypeScript and Canvas 2D (no React, no canvas library). The scene is sma
 - Undo is a `Y.UndoManager` over your own edits and AI changes (§5), so it never reverts another person's work.
 - While offline the peers and cursors are hidden and the status says so; editing continues locally.
 
-**Large boards.** Only objects on screen are drawn, sorted order and word wrapping are cached until the board changes, and when zoomed far out text and soft shadows are skipped. The sync server compresses WebSocket messages, which shrinks a large board's first sync several times over, the page preconnects to it, and built assets are cached permanently.
+**Large boards.** A browser downloads the board as one gzipped Yjs update over HTTP (`/api/boards/:id/state`) while its WebSocket is still connecting, so the socket only syncs the difference. Only objects on screen are drawn, sorted order and word wrapping are cached until the board changes, and when zoomed far out text and soft shadows are skipped. The sync server compresses WebSocket messages, which shrinks a large board's first sync several times over, the page preconnects to it, and built assets are cached permanently.
 
 ## 5. AI facilitator
 

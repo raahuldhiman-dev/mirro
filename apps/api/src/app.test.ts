@@ -933,6 +933,32 @@ describe('version history and mention notifications, through the real sync serve
   });
 });
 
+describe('board state download', () => {
+  it('returns the CRDT state gzipped, to members of that board only', async () => {
+    const make = async () =>
+      (await (await fetch(`${base}/api/eval/session`, { method: 'POST' })).json()) as Session;
+    const s = await make();
+    await fetch(`${base}/api/boards/${s.board_id}/objects`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${s.editor_token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ type: 'sticky', x: 0, y: 0, w: 10, h: 10, text: 'in state' }),
+    });
+    const get = (token: string) =>
+      fetch(`${base}/api/boards/${s.board_id}/state`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const res = await get(s.viewer_token);
+    expect(res.headers.get('content-encoding')).toBe('gzip');
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, new Uint8Array(await res.arrayBuffer()));
+    expect(doc.getMap('objects').size).toBe(1);
+    expect((await get((await make()).owner_token)).status).toBe(403);
+  });
+});
+
 describe('share links', () => {
   const call = async (method: string, path: string, token?: string, body?: unknown) => {
     const res = await fetch(base + path, {

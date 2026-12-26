@@ -73,6 +73,19 @@ export async function logout() {
   userToken = null;
 }
 
+/** The board's content as one Yjs update, or null if it cannot be fetched (offline, refused). */
+export async function boardState(auth: BoardAuth, boardId: string): Promise<Uint8Array | null> {
+  const token = auth.kind === 'board' ? auth.token : userToken;
+  try {
+    const res = await fetch(`${API_URL}/api/boards/${boardId}/state`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** How the board view authenticates: a board-scoped token from the URL, or the signed-in user. */
 export type BoardAuth = { kind: 'board'; token: string } | { kind: 'user' };
 
