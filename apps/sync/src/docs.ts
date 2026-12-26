@@ -173,6 +173,13 @@ export class DocManager {
     await Promise.all([...this.entries.values()].map((e) => e.chain));
   }
 
+  /** Close every socket on a board. Each client reconnects and is re-authorised from scratch. */
+  disconnect(boardId: string): void {
+    for (const name of ['content', 'comments'] as const)
+      for (const c of this.entries.get(`${boardId}:${name}`)?.conns ?? [])
+        (c as { close?: (code: number, why: string) => void }).close?.(4001, 'access changed');
+  }
+
   /**
    * The board was deleted: disconnect everyone and forget its in-memory docs. Pending writes finish
    * first (the board row still exists at this point), so nothing is persisted for a missing board.

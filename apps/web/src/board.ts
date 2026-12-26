@@ -105,8 +105,23 @@ export async function openBoard(
   const myName = userName ?? `Guest (${ROLE_LABEL[role] ?? role})`;
   awareness.setLocalState({ user: { name: myName, color: hue(awareness.clientID) }, cursor: null });
 
-  const fetchTicket = async (): Promise<Ticket> =>
-    (await boardCall(auth, 'POST', `/api/boards/${boardId}/ws-ticket`)) as unknown as Ticket;
+  let accessLost = false;
+  const fetchTicket = async (): Promise<Ticket> => {
+    try {
+      return (await boardCall(
+        auth,
+        'POST',
+        `/api/boards/${boardId}/ws-ticket`,
+      )) as unknown as Ticket;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) {
+        accessLost = true; // removed from the board, or the link was revoked
+        statusEl.textContent = 'Your access to this board was removed';
+        statusEl.className = 'badge status off';
+      }
+      throw e;
+    }
+  };
   let firstUsed = false;
   const contentTicket = async () => {
     if (first && !firstUsed) {
@@ -377,6 +392,7 @@ export async function openBoard(
     const online = contentStatus === 'connected';
     ctl.setPeersVisible(online);
     renderPresence();
+    if (accessLost) return;
     statusEl.textContent = text;
     statusEl.className = `badge status ${cls}`;
     if (contentStatus === 'connected' && contentSynced && !fitted) {

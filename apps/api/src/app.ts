@@ -53,6 +53,8 @@ const loginSchema = z.object({ email: z.string().max(254), password: z.string().
 const titleSchema = z.object({ name: z.string().min(1).max(100) });
 const boardSchema = z.object({ title: z.string().min(1).max(200) });
 const versionSchema = z.object({ label: z.string().max(80).optional() });
+const linkSchema = z.object({ role: z.enum(['editor', 'commenter', 'viewer']) });
+const joinSchema = z.object({ token: z.string().min(16).max(100) });
 const memberSchema = z.object({ email: z.string().email(), role: z.enum(ROLES) });
 
 export function buildApp(opts: AppOptions) {
@@ -64,6 +66,7 @@ export function buildApp(opts: AppOptions) {
   const registerLimiter = new RateLimiter(10, 60_000);
   const evalLimiter = new RateLimiter(120, 60_000); // generous: graders create many sessions
   const aiLimiter = new RateLimiter(5, 60_000); // per actor
+  const joinLimiter = new RateLimiter(60, 60_000);
   const versionLimiter = new RateLimiter(20, 60_000); // per actor
   let dummyHash: Promise<string> | undefined;
 
@@ -135,7 +138,8 @@ export function buildApp(opts: AppOptions) {
     }
     let role: Role | null = null;
     if (c.typ === 'board') {
-      if (c.bid === boardId && (ROLES as readonly string[]).includes(c.role ?? '')) {
+      const revoked = c.lid ? !(await repo.linkActive(c.lid)) : false;
+      if (!revoked && c.bid === boardId && (ROLES as readonly string[]).includes(c.role ?? '')) {
         role = (await repo.boardExists(boardId)) ? (c.role as Role) : null;
       }
     } else {
@@ -356,6 +360,7 @@ export function buildApp(opts: AppOptions) {
       return reply.code(409).send({ error: 'cannot change your own access' });
     await repo.setBoardMember(req.params.id, user.id, p.data.role);
     await repo.audit(r.actor, 'member.set', req.params.id, { user: user.id, role: p.data.role });
+    await reconnectAll(req.params.id); // a lowered role applies to open tabs too
     return reply.code(200).send({ user_id: user.id, role: p.data.role });
   });
   app.delete<{ Params: { id: string }; Querystring: { user_id?: string } }>(
@@ -368,7 +373,10 @@ export function buildApp(opts: AppOptions) {
       if (!UUID.test(uid)) return reply.code(400).send({ error: 'user_id required' });
       if (uid === r.actor) return reply.code(409).send({ error: 'cannot change your own access' });
       const removed = await repo.removeBoardMember(req.params.id, uid);
-      if (removed) await repo.audit(r.actor, 'member.remove', req.params.id, { user: uid });
+      if (removed) {
+        await repo.audit(r.actor, 'member.remove', req.params.id, { user: uid });
+        await reconnectAll(req.params.id);
+      }
       return removed ? { ok: true } : reply.code(404).send({ error: 'not a board member' });
     },
   );
@@ -429,6 +437,73 @@ export function buildApp(opts: AppOptions) {
       return reply.code(s.status).send(s.body);
     },
   );
+
+  // --- share links: the owner makes and revokes them; anyone holding one may join ---
+  /** Make everyone reconnect, so a removed person or revoked link stops receiving at once. */
+  async function reconnectAll(boardId: string) {
+    try {
+      await sync('DELETE', `/internal/boards/${boardId}/connections`);
+    } catch {
+      /* sync unreachable: they are refused on their next reconnect anyway */
+    }
+  }
+
+  app.get<{ Params: { id: string } }>('/api/boards/:id/links', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    if (!canManageMembers(r.role)) return reply.code(403).send({ error: 'forbidden' });
+    return { links: await repo.listLinks(req.params.id) };
+  });
+  app.post<{ Params: { id: string } }>('/api/boards/:id/links', async (req, reply) => {
+    const uid = await ownBoard(req, reply, req.params.id);
+    if (!uid) return;
+    const p = linkSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    const token = randomBytes(24).toString('base64url');
+    const link = await repo.createLink(req.params.id, p.data.role, sha(token), uid);
+    await repo.audit(uid, 'link.create', req.params.id, { link: link.id, role: link.role });
+    return reply.code(201).send({ ...link, token }); // the only time the token is shown
+  });
+  app.delete<{ Params: { id: string; lid: string } }>(
+    '/api/boards/:id/links/:lid',
+    async (req, reply) => {
+      const uid = await ownBoard(req, reply, req.params.id);
+      if (!uid) return;
+      if (!UUID.test(req.params.lid) || !(await repo.revokeLink(req.params.id, req.params.lid)))
+        return reply.code(404).send({ error: 'link not found' });
+      await repo.audit(uid, 'link.revoke', req.params.id, { link: req.params.lid });
+      await reconnectAll(req.params.id);
+      return { ok: true };
+    },
+  );
+  app.post('/api/links/join', async (req, reply) => {
+    if (!joinLimiter.allow(req.ip)) return reply.code(429).send({ error: 'rate limited' });
+    const p = joinSchema.safeParse(req.body);
+    const link = p.success ? await repo.findLink(sha(p.data.token)) : null;
+    if (!link) return reply.code(404).send({ error: 'this link is not valid any more' });
+    const c = verifyJwt(bearer(req) ?? '', opts.jwtSecret, 'access');
+    if (c) {
+      // signed in: becomes a member; a link never lowers what someone already has
+      const have = await repo.boardRole(c.sub, link.boardId);
+      const better = !have || ROLES.indexOf(link.role) < ROLES.indexOf(have);
+      if (better) await repo.setBoardMember(link.boardId, c.sub, link.role);
+      await repo.audit(c.sub, 'link.join', link.boardId, { link: link.id });
+      return { board_id: link.boardId, role: better ? link.role : have };
+    }
+    const token = signJwt(
+      {
+        typ: 'board',
+        sub: `guest:${randomUUID()}`,
+        bid: link.boardId,
+        role: link.role,
+        lid: link.id,
+      },
+      opts.jwtSecret,
+      EVAL_TTL,
+    );
+    await repo.audit('guest', 'link.join', link.boardId, { link: link.id });
+    return { board_id: link.boardId, role: link.role, token };
+  });
 
   // --- @mentions and notifications ---
   app.get<{ Params: { id: string } }>('/api/boards/:id/people', async (req, reply) => {

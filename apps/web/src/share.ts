@@ -125,6 +125,91 @@ export function createSharePanel(boardId: string, auth: BoardAuth) {
     await load();
   };
 
+  // ---- share links ----
+  const linkPath = `/api/boards/${boardId}/links`;
+  const linkList = el('ul', { class: 'member-list' });
+  const linkOut = el('div', { class: 'invite-form hidden' });
+  const linkRole = el('select', { 'aria-label': 'Role the link gives' });
+  for (const [v, text] of ROLE_OPTIONS.filter(([v]) => v !== 'owner'))
+    linkRole.append(el('option', { value: v }, text));
+  linkRole.value = 'viewer';
+
+  async function loadLinks() {
+    try {
+      const d = (await boardCall(auth, 'GET', linkPath)) as unknown as {
+        links: { id: string; role: string; created_at: string }[];
+      };
+      clear(linkList);
+      if (!d.links.length) linkList.append(el('li', { class: 'muted' }, 'No active links.'));
+      for (const l of d.links)
+        linkList.append(
+          el(
+            'li',
+            { class: 'member' },
+            el(
+              'span',
+              { class: 'member-email' },
+              `${l.role} link · ${new Date(l.created_at).toLocaleDateString()}`,
+            ),
+            el(
+              'button',
+              {
+                class: 'btn small',
+                'aria-label': `Revoke ${l.role} link`,
+                onclick: () => void revoke(l.id),
+              },
+              'Revoke',
+            ),
+          ),
+        );
+    } catch (e) {
+      say(friendly(e), 'err');
+    }
+  }
+
+  async function createLink() {
+    try {
+      const d = (await boardCall(auth, 'POST', linkPath, { role: linkRole.value })) as unknown as {
+        token: string;
+      };
+      const url = `${location.origin}/join/${d.token}`;
+      const field = el('input', { type: 'text', readonly: true, 'aria-label': 'Share link' });
+      field.value = url;
+      clear(linkOut);
+      linkOut.append(
+        field,
+        el(
+          'button',
+          {
+            class: 'btn small',
+            type: 'button',
+            onclick: () => {
+              field.select();
+              void navigator.clipboard?.writeText(url).then(() => say('Link copied', 'ok'));
+            },
+          },
+          'Copy',
+        ),
+      );
+      linkOut.classList.remove('hidden');
+      say('Copy it now: the link is shown only once.', 'ok');
+    } catch (e) {
+      say(friendly(e), 'err');
+    }
+    await loadLinks();
+  }
+
+  async function revoke(id: string) {
+    try {
+      await boardCall(auth, 'DELETE', `${linkPath}/${id}`);
+      linkOut.classList.add('hidden');
+      say('Link revoked. Guests using it are disconnected.', 'ok');
+    } catch (e) {
+      say(friendly(e), 'err');
+    }
+    await loadLinks();
+  }
+
   const panel = el(
     'aside',
     { class: 'ai-panel share-panel hidden', 'aria-label': 'Share board' },
@@ -161,6 +246,28 @@ export function createSharePanel(boardId: string, auth: BoardAuth) {
         el('button', { class: 'btn primary', type: 'submit' }, 'Invite'),
       ),
     ),
+    el(
+      'section',
+      { class: 'ai-card' },
+      el('h3', {}, 'Share link'),
+      el(
+        'p',
+        { class: 'ai-desc' },
+        'Anyone with the link gets this role, with or without an account.',
+      ),
+      el(
+        'div',
+        { class: 'invite-form' },
+        linkRole,
+        el(
+          'button',
+          { class: 'btn primary', type: 'button', onclick: () => void createLink() },
+          'Create link',
+        ),
+      ),
+      linkOut,
+      linkList,
+    ),
     el('section', { class: 'ai-card' }, el('h3', {}, 'People with access'), list),
   );
   const button = el(
@@ -171,7 +278,10 @@ export function createSharePanel(boardId: string, auth: BoardAuth) {
         panel.classList.toggle('hidden');
         const open = !panel.classList.contains('hidden');
         button.setAttribute('aria-pressed', String(open));
-        if (open) void load();
+        if (open) {
+          void load();
+          void loadLinks();
+        }
       },
     },
     'Share',

@@ -95,6 +95,13 @@ export function createSyncServer(opts: ServerOptions) {
         url.pathname,
       );
     if (verM) return handleVersions(req, res, verM[1]!, verM[2]);
+    const conM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/connections$/.exec(url.pathname);
+    if (conM) {
+      if (req.method !== 'DELETE') return void res.writeHead(405).end();
+      opts.docs.disconnect(conM[1]!);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return void res.end('{"ok":true}');
+    }
     const comM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/comments$/.exec(url.pathname);
     if (comM) {
       const reply = (status: number, body: unknown) => {

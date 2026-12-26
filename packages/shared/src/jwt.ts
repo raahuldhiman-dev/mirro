@@ -16,6 +16,8 @@ export interface JwtClaims {
   /** board id, for typ board|ws */
   bid?: string;
   role?: string;
+  /** share link this guest token came from, so revoking the link ends it */
+  lid?: string;
   /** single-use id, for typ ws */
   jti?: string;
   exp: number;

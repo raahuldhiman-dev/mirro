@@ -932,3 +932,56 @@ describe('version history and mention notifications, through the real sync serve
     expect((await json('GET', '/api/notifications', friend.access_token)).body.unread).toBe(0);
   });
 });
+
+describe('share links', () => {
+  const call = async (method: string, path: string, token?: string, body?: unknown) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: {
+        'x-forwarded-for': '10.8.8.8',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+  const register = async (name: string) =>
+    (
+      await call('POST', '/api/auth/register', undefined, {
+        email: `${name}${RUN}@example.com`,
+        password: 'long-enough-password',
+        name,
+      })
+    ).body as { access_token: string };
+
+  it('lets a guest in with the link role until it is revoked, and never lowers a member', async () => {
+    const owner = (await register('lina')).access_token;
+    const ws = await call('POST', '/api/workspaces', owner, { name: 'w' });
+    const board = await call('POST', `/api/workspaces/${ws.body.id}/boards`, owner, { title: 'b' });
+    const b = `/api/boards/${board.body.id}`;
+    const link = await call('POST', `${b}/links`, owner, { role: 'commenter' });
+    expect(link.status).toBe(201);
+
+    const guest = await call('POST', '/api/links/join', undefined, { token: link.body.token });
+    expect(guest.body.role).toBe('commenter');
+    const gt = guest.body.token as string;
+    expect((await call('GET', `${b}/objects`, gt)).status).toBe(200);
+    const obj = { type: 'sticky', x: 0, y: 0, w: 10, h: 10, text: 'no' };
+    expect((await call('POST', `${b}/objects`, gt, obj)).status).toBe(403);
+    expect((await call('GET', `${b}/links`, gt)).status).toBe(403);
+
+    const asOwner = await call('POST', '/api/links/join', owner, { token: link.body.token });
+    expect(asOwner.body.role).toBe('owner');
+    const other = (await register('omar')).access_token;
+    await call('POST', '/api/links/join', other, { token: link.body.token });
+    expect((await call('GET', `${b}/objects`, other)).status).toBe(200);
+
+    expect((await call('DELETE', `${b}/links/${link.body.id}`, owner)).status).toBe(200);
+    expect((await call('GET', `${b}/objects`, gt)).status).toBe(403);
+    expect(
+      (await call('POST', '/api/links/join', undefined, { token: link.body.token })).status,
+    ).toBe(404);
+    expect((await call('GET', `${b}/links`, owner)).body.links).toEqual([]);
+  });
+});

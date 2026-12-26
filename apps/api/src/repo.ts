@@ -31,6 +31,12 @@ export interface NotificationRow {
   read: boolean;
 }
 
+export interface LinkRow {
+  id: string;
+  role: Role;
+  created_at: string;
+}
+
 /** Everything the api needs from the database. Memory impl for tests, Pg impl for real. */
 export interface Repo {
   createEvalBoard(): Promise<string>;
@@ -55,6 +61,12 @@ export interface Repo {
   removeBoardMember(boardId: string, userId: string): Promise<boolean>;
   audit(actor: string, action: string, boardId?: string, detail?: unknown): Promise<void>;
   /** Everyone with access to the board, for @mentions. Names only, never emails. */
+  createLink(boardId: string, role: Role, tokenHash: string, createdBy: string): Promise<LinkRow>;
+  /** Links that still work. */
+  listLinks(boardId: string): Promise<LinkRow[]>;
+  revokeLink(boardId: string, linkId: string): Promise<boolean>;
+  findLink(tokenHash: string): Promise<{ id: string; boardId: string; role: Role } | null>;
+  linkActive(linkId: string): Promise<boolean>;
   listPeople(boardId: string): Promise<{ id: string; name: string }[]>;
   /** Newest 30, only for boards the user can still open. */
   listNotifications(userId: string): Promise<NotificationRow[]>;
@@ -169,6 +181,31 @@ export class MemoryRepo implements Repo {
     this.auditLog.push({ actor, action, boardId });
   }
   notifications: (NotificationRow & { user_id: string })[] = [];
+  links = new Map<string, LinkRow & { boardId: string; hash: string; revoked: boolean }>();
+  async createLink(boardId: string, role: Role, hash: string) {
+    const l = { id: randomUUID(), role, created_at: new Date().toISOString() };
+    this.links.set(l.id, { ...l, boardId, hash, revoked: false });
+    return l;
+  }
+  async listLinks(boardId: string) {
+    return [...this.links.values()]
+      .filter((l) => l.boardId === boardId && !l.revoked)
+      .map((l) => ({ id: l.id, role: l.role, created_at: l.created_at }));
+  }
+  async revokeLink(boardId: string, linkId: string) {
+    const l = this.links.get(linkId);
+    if (!l || l.boardId !== boardId || l.revoked) return false;
+    l.revoked = true;
+    return true;
+  }
+  async findLink(hash: string) {
+    const l = [...this.links.values()].find((x) => x.hash === hash && !x.revoked);
+    return l ? { id: l.id, boardId: l.boardId, role: l.role } : null;
+  }
+  async linkActive(linkId: string) {
+    const l = this.links.get(linkId);
+    return !!l && !l.revoked && this.boards.has(l.boardId);
+  }
   async listPeople(boardId: string) {
     const b = this.boards.get(boardId);
     if (!b) return [];
@@ -367,6 +404,45 @@ export class PgRepo implements Repo {
       [boardId, userId],
     );
     return (r.rowCount ?? 0) > 0;
+  }
+  async createLink(boardId: string, role: Role, hash: string, createdBy: string) {
+    const r = await this.pool.query(
+      `INSERT INTO share_links (board_id, role, token_hash, created_by) VALUES ($1,$2,$3,$4)
+       RETURNING id, role, created_at`,
+      [boardId, role, hash, createdBy],
+    );
+    return r.rows[0] as LinkRow;
+  }
+  async listLinks(boardId: string) {
+    const r = await this.pool.query(
+      `SELECT id, role, created_at FROM share_links
+       WHERE board_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`,
+      [boardId],
+    );
+    return r.rows as LinkRow[];
+  }
+  async revokeLink(boardId: string, linkId: string) {
+    const r = await this.pool.query(
+      `UPDATE share_links SET revoked_at = now()
+       WHERE id = $1 AND board_id = $2 AND revoked_at IS NULL`,
+      [linkId, boardId],
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+  async findLink(hash: string) {
+    const r = await this.pool.query(
+      `SELECT id, board_id AS "boardId", role FROM share_links
+       WHERE token_hash = $1 AND revoked_at IS NULL`,
+      [hash],
+    );
+    return (r.rows[0] as { id: string; boardId: string; role: Role }) ?? null;
+  }
+  async linkActive(linkId: string) {
+    const r = await this.pool.query(
+      'SELECT 1 FROM share_links WHERE id = $1 AND revoked_at IS NULL',
+      [linkId],
+    );
+    return r.rowCount === 1;
   }
   async listPeople(boardId: string) {
     const r = await this.pool.query(

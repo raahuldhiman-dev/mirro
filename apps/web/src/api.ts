@@ -79,3 +79,11 @@ export type BoardAuth = { kind: 'board'; token: string } | { kind: 'user' };
 export async function boardCall(auth: BoardAuth, method: string, path: string, body?: unknown) {
   return auth.kind === 'board' ? raw(method, path, auth.token, body) : authed(method, path, body);
 }
+
+/** Open a share link: members are added to the board, guests get a token for it. */
+export async function joinLink(token: string, signedIn: boolean) {
+  const d = signedIn
+    ? await authed('POST', '/api/links/join', { token })
+    : await raw('POST', '/api/links/join', null, { token });
+  return d as { board_id: string; role: string; token?: string };
+}

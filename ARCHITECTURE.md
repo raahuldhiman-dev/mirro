@@ -80,6 +80,8 @@ Roles: `owner`, `editor`, `commenter`, `viewer` (`packages/shared/src/roles.ts`:
 - Browsers cannot set headers on a WebSocket, so a ticket in the query string is used instead of a cookie: that also removes cross-site WebSocket hijacking as a risk. The upgrade additionally checks `Origin`.
 - Passwords: scrypt (Node built-in) with per-user salt; login runs a dummy hash for unknown emails so response time does not reveal which emails exist.
 
+**Share links.** An owner can create a link that gives viewer, commenter or editor. The token is 24 random bytes, shown once and stored only as a hash. A signed-in visitor becomes a board member (a link never lowers an existing role). A visitor without an account gets a 24-hour board token tied to the link, and every request checks that the link is still active. Revoking a link, removing a member or changing a role closes the board's sockets, so each client is authorised again from scratch.
+
 ## 4. Web client
 
 Vanilla TypeScript and Canvas 2D (no React, no canvas library). The scene is small and imperative, so a single canvas controller is easier to reason about than a component tree, and there is almost no framework behaviour to explain.

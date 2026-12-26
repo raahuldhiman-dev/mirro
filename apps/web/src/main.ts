@@ -1,5 +1,5 @@
 import './style.css';
-import { refreshSession, setUserToken, type BoardAuth } from './api.js';
+import { joinLink, refreshSession, setUserToken, type BoardAuth } from './api.js';
 import { openBoard, type BoardHandle } from './board.js';
 import { showHome, showLogin } from './home.js';
 
@@ -46,6 +46,8 @@ function parseRoute(): { boardId: string | null; token: string | null } {
 async function route() {
   current?.destroy();
   current = null;
+  const link = /^\/join\/([A-Za-z0-9_-]{16,100})$/.exec(location.pathname)?.[1];
+  if (link) return openLink(link);
   const { boardId, token } = parseRoute();
 
   if (boardId && token) {
@@ -81,6 +83,19 @@ async function route() {
     openBoard: (id) => go(`/board/${id}`),
     onSignedOut: () => void route(),
   });
+}
+
+/** /join/<token>: signed-in people become members; everyone else enters as a guest. */
+async function openLink(link: string) {
+  try {
+    const signedIn = await refreshSession();
+    const j = await joinLink(link, signedIn);
+    if (j.token) sessionSet(`mirro:tok:${j.board_id}`, j.token);
+    history.replaceState(null, '', `/board/${j.board_id}`);
+    await route();
+  } catch {
+    root.textContent = 'This share link is not valid any more. Ask the owner for a new one.';
+  }
 }
 
 function go(path: string) {
