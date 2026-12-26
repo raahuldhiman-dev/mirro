@@ -69,7 +69,7 @@ Then restart the `sync` service in Railway and re-run only the GET from the load
 
 ## 3b. Web app (Cloudflare Workers static assets)
 
-`apps/web/worker.js` forwards `/api/*` and `/healthz` to the api (`API_ORIGIN` in `wrangler.jsonc`), so `VITE_API_URL` is empty (same origin). `VITE_SYNC_URL` is baked in at build time from `apps/web/.env.production` (committed, no secrets). If a Railway domain changes, edit those two files. `ALLOWED_ORIGINS` on api and sync must be the web origin.
+`apps/web/worker.js` forwards `/api/*` and `/healthz` to the api (`API_ORIGIN` in `wrangler.jsonc`), and production builds always call their own origin (`apps/web/src/api.ts`). `VITE_SYNC_URL` is baked in at build time from `apps/web/.env.production` (committed, no secrets). If a Railway domain changes, edit those two files. `ALLOWED_ORIGINS` on api and sync must be the web origin.
 
 ```bash
 npm run build:web && npx wrangler deploy

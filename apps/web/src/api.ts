@@ -1,5 +1,8 @@
-export const API_URL =
-  (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000';
+// A production build always calls its own origin, where apps/web/worker.js forwards /api/*.
+// Not configurable there on purpose: a hosting dashboard variable once overrode .env.production.
+export const API_URL = import.meta.env.DEV
+  ? ((import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000')
+  : '';
 export const SYNC_URL =
   (import.meta.env.VITE_SYNC_URL as string | undefined) ?? 'ws://localhost:4001';
 
