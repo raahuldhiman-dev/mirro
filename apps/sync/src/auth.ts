@@ -3,6 +3,8 @@ import { isRole, verifyJwt, type Role } from '@mirro/shared';
 
 export interface Grant {
   role: Role;
+  /** Verified id of the connected person (user id, or an eval actor). */
+  actor?: string;
 }
 
 /** Decides who may open which board. Returns null to reject. */
@@ -30,6 +32,6 @@ export function ticketAuthenticator(secret: string): Authenticator {
     if (!c || c.bid !== boardId || !c.jti || !isRole(c.role)) return null;
     if (used.has(c.jti)) return null;
     used.set(c.jti, c.exp * 1000);
-    return { role: c.role };
+    return { role: c.role, actor: c.sub };
   };
 }

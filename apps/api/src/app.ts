@@ -430,6 +430,30 @@ export function buildApp(opts: AppOptions) {
     },
   );
 
+  // --- @mentions and notifications ---
+  app.get<{ Params: { id: string } }>('/api/boards/:id/people', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    // guests holding a board token have no account, so they are not told who the members are
+    const isUser = verifyJwt(bearer(req) ?? '', opts.jwtSecret)?.typ === 'access';
+    return {
+      me: isUser ? r.actor : null,
+      people: isUser ? await repo.listPeople(req.params.id) : [],
+    };
+  });
+  app.get('/api/notifications', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    const notifications = await repo.listNotifications(uid);
+    return { notifications, unread: notifications.filter((n) => !n.read).length };
+  });
+  app.post('/api/notifications/read', async (req, reply) => {
+    const uid = requireUser(req, reply);
+    if (!uid) return;
+    await repo.markNotificationsRead(uid);
+    return { ok: true };
+  });
+
   // --- version history: anyone on the board may look; only editors save or restore ---
   const verPath = (board: string, vid?: string) =>
     `/internal/boards/${board}/versions${vid ? `/${vid}` : ''}`;

@@ -112,6 +112,8 @@ all clients see the new frames/shapes through the normal CRDT stream
 
 **Design critique.** A fourth job kind sends the labelled shapes and arrows to the model and gets findings back, each with a severity and the id of the shape it is about (ids it invents are dropped). The worker posts them into the comments document through the sync service, so the board itself is never changed. Running it again replaces the earlier review's comments, except ones people replied to. Without a model, a rule-based reviewer covers the common gaps.
 
+**Comments and notifications.** Comments are a `Y.Array` in the comments document: a reply carries its thread's id, and resolved threads are a separate `Y.Map`, so nobody rewrites anyone else's comment. Notifications are not trusted to the browser: the sync service watches the comments document, and when a connected person adds a comment it records one for each person mentioned and for the author replied to, naming the sender from their verified ticket. Only people with access to the board can be notified, a resent comment cannot notify twice, and comments written offline notify when they sync. The web app polls for unread ones every 15 seconds.
+
 ## 6. Data model (Postgres)
 
 `users`, `workspaces`, `memberships`, `boards` (`is_eval` flag), `board_members` (per-board role), `doc_updates`, `doc_snapshots`, `ai_jobs`, `refresh_tokens`, `audit_log`. Migrations are forward-only SQL files in `db/migrations`, applied by `scripts/migrate.mjs`. Board content is deliberately **not** relational: it is the Yjs binary in `doc_updates`/`doc_snapshots`.

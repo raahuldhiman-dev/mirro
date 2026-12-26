@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
+import type * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
@@ -28,6 +29,7 @@ import {
 } from './objects.js';
 import { restoreObjects } from './versions.js';
 import type { Authenticator } from './auth.js';
+import { watchComments, type Notifier } from './notify.js';
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
@@ -35,6 +37,8 @@ const MSG_AWARENESS = 1;
 export interface ServerOptions {
   docs: DocManager;
   authenticate: Authenticator;
+  /** Records mentions and replies. Omitted in local runs without a database. */
+  notifier?: Notifier;
   internalSecret: string;
   allowedOrigins: string[];
   maxPayloadBytes?: number;
@@ -233,7 +237,9 @@ export function createSyncServer(opts: ServerOptions) {
         if (!grant) return reject(socket, 401);
 
         const entry = await opts.docs.get(boardId, docName);
-        wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, entry, grant.role));
+        wss.handleUpgrade(req, socket, head, (ws) =>
+          onConnection(ws, entry, grant.role, grant.actor),
+        );
       } catch (e) {
         log('upgrade failed', e);
         reject(socket, 500);
@@ -241,7 +247,16 @@ export function createSyncServer(opts: ServerOptions) {
     })();
   });
 
-  function onConnection(ws: WebSocket, entry: DocEntry, role: Role) {
+  const actors = new WeakMap<object, string>(); // socket -> verified person
+  const watched = new WeakSet<Y.Doc>();
+
+  function onConnection(ws: WebSocket, entry: DocEntry, role: Role, actor?: string) {
+    if (actor) actors.set(ws, actor);
+    if (opts.notifier && entry.name === 'comments' && !watched.has(entry.doc)) {
+      watched.add(entry.doc);
+      const actorOf = (o: unknown) => (o && typeof o === 'object' ? actors.get(o) : undefined);
+      watchComments(entry.boardId, entry.doc, actorOf, opts.notifier, log);
+    }
     const writable = canWriteDoc(role, entry.name);
     const controlled = new Set<number>(); // awareness client ids owned by this socket
     entry.conns.add(ws);

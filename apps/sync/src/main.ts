@@ -3,6 +3,7 @@ import { DocManager } from './docs.js';
 import { MemoryStore, PgStore, type Store } from './store.js';
 import { createSyncServer } from './server.js';
 import { ticketAuthenticator } from './auth.js';
+import { PgNotifier } from './notify.js';
 
 const internalSecret = process.env.INTERNAL_SECRET ?? '';
 if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET must be at least 16 chars');
@@ -34,6 +35,7 @@ const { server } = createSyncServer({
     .map((s) => s.trim())
     .filter(Boolean),
   authenticate: ticketAuthenticator(jwtSecret),
+  notifier: pool ? new PgNotifier(pool) : undefined,
 });
 
 const port = Number(process.env.PORT ?? process.env.SYNC_PORT ?? 4001);

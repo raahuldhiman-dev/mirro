@@ -175,17 +175,34 @@ export interface Comment {
   id: string;
   objectId?: string;
   author: string;
+  /** Account id of the author, so a reply can notify them. Absent for guests and the AI. */
+  authorId?: string;
   body: string;
   ts: number;
+  /** Set on replies: the first comment of the thread. */
+  parentId?: string;
+  /** Account ids named with @ in the body. */
+  mentions?: string[];
+}
+
+export interface Thread {
+  root: Comment;
+  replies: Comment[];
+  resolved: boolean;
 }
 
 /** Comments live in their own Y.Doc so commenters never need write access to board content. */
 export class CommentsModel {
   readonly arr: Y.Array<Comment>;
+  /** Thread id -> resolved. A separate map, so resolving never rewrites a comment. */
+  private done: Y.Map<boolean>;
   private listeners = new Set<() => void>();
   constructor(readonly doc: Y.Doc) {
     this.arr = doc.getArray<Comment>('comments');
-    this.arr.observe(() => this.listeners.forEach((f) => f()));
+    this.done = doc.getMap<boolean>('resolved');
+    const changed = () => this.listeners.forEach((f) => f());
+    this.arr.observe(changed);
+    this.done.observe(changed);
   }
   onChange(fn: () => void) {
     this.listeners.add(fn);
@@ -193,7 +210,26 @@ export class CommentsModel {
   list(): Comment[] {
     return this.arr.toArray();
   }
-  add(author: string, body: string, objectId?: string) {
+  /** Threads in the order they were started. A reply whose thread is gone starts its own. */
+  threads(): Thread[] {
+    const all = this.list();
+    const out = new Map<string, Thread>();
+    for (const c of all)
+      if (!c.parentId) out.set(c.id, { root: c, replies: [], resolved: !!this.done.get(c.id) });
+    for (const c of all) {
+      if (!c.parentId) continue;
+      const t = out.get(c.parentId);
+      if (t) t.replies.push(c);
+      else out.set(c.id, { root: c, replies: [], resolved: !!this.done.get(c.id) });
+    }
+    return [...out.values()];
+  }
+  add(
+    author: string,
+    body: string,
+    objectId?: string,
+    extra: { parentId?: string; authorId?: string; mentions?: string[] } = {},
+  ) {
     const c: Comment = {
       id: crypto.randomUUID(),
       author,
@@ -201,6 +237,16 @@ export class CommentsModel {
       ts: Date.now(),
     };
     if (objectId) c.objectId = objectId;
-    this.arr.push([c]);
+    if (extra.parentId) c.parentId = extra.parentId;
+    if (extra.authorId) c.authorId = extra.authorId;
+    if (extra.mentions?.length) c.mentions = extra.mentions.slice(0, 10);
+    this.doc.transact(() => {
+      this.arr.push([c]);
+      if (c.parentId) this.done.delete(c.parentId); // a new reply reopens the thread
+    });
+  }
+  resolve(threadId: string, resolved: boolean) {
+    if (resolved) this.done.set(threadId, true);
+    else this.done.delete(threadId);
   }
 }

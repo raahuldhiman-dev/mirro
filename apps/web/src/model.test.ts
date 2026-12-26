@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
+import { mentionsIn } from './comments.js';
 import { BoardModel, CommentsModel, LOCAL, diffText } from './model.js';
 import { REMOTE_LIVE } from './provider.js';
 
@@ -139,5 +140,30 @@ describe('undoing an AI change', () => {
     a.create({ type: 'sticky', x: 1, y: 1 });
     expect(b.objects()).toHaveLength(1);
     expect(b.undo.undoStack).toHaveLength(0);
+  });
+});
+
+describe('comment threads', () => {
+  it('groups replies, resolves a thread and reopens it on a new reply', () => {
+    const c = new CommentsModel(new Y.Doc());
+    c.add('ann', 'root', 'obj1', { authorId: 'u1' });
+    const root = c.list()[0]!.id;
+    c.add('bob', 'reply', 'obj1', { parentId: root, mentions: ['u1'] });
+    expect(c.threads()).toHaveLength(1);
+    expect(c.threads()[0]!.replies.map((r) => r.body)).toEqual(['reply']);
+    c.resolve(root, true);
+    expect(c.threads()[0]!.resolved).toBe(true);
+    c.add('ann', 'again', 'obj1', { parentId: root });
+    expect(c.threads()[0]!.resolved).toBe(false);
+  });
+
+  it('finds mentions by name, longest first', () => {
+    const people = [
+      { id: '1', name: 'Ann' },
+      { id: '2', name: 'Ann Lee' },
+      { id: '3', name: 'Bo' },
+    ];
+    expect(mentionsIn('hi @ann lee and @Bo', people)).toEqual(['2', '3']);
+    expect(mentionsIn('no one', people)).toEqual([]);
   });
 });

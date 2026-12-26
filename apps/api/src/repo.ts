@@ -20,6 +20,17 @@ export interface Board {
   shared_count?: number;
 }
 
+export interface NotificationRow {
+  id: string;
+  board_id: string;
+  board_title: string;
+  kind: 'mention' | 'reply';
+  from_name: string;
+  snippet: string;
+  created_at: string;
+  read: boolean;
+}
+
 /** Everything the api needs from the database. Memory impl for tests, Pg impl for real. */
 export interface Repo {
   createEvalBoard(): Promise<string>;
@@ -43,6 +54,11 @@ export interface Repo {
   setBoardMember(boardId: string, userId: string, role: Role): Promise<void>;
   removeBoardMember(boardId: string, userId: string): Promise<boolean>;
   audit(actor: string, action: string, boardId?: string, detail?: unknown): Promise<void>;
+  /** Everyone with access to the board, for @mentions. Names only, never emails. */
+  listPeople(boardId: string): Promise<{ id: string; name: string }[]>;
+  /** Newest 30, only for boards the user can still open. */
+  listNotifications(userId: string): Promise<NotificationRow[]>;
+  markNotificationsRead(userId: string): Promise<void>;
   saveRefresh(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   /**
    * Rotation: marks the token used and returns its user. If the token was already used
@@ -151,6 +167,28 @@ export class MemoryRepo implements Repo {
   }
   async audit(actor: string, action: string, boardId?: string) {
     this.auditLog.push({ actor, action, boardId });
+  }
+  notifications: (NotificationRow & { user_id: string })[] = [];
+  async listPeople(boardId: string) {
+    const b = this.boards.get(boardId);
+    if (!b) return [];
+    const ids = new Set([
+      ...b.members.keys(),
+      ...(this.workspaces.get(b.workspace_id)?.members.keys() ?? []),
+    ]);
+    return [...ids].flatMap((id) => {
+      const u = this.users.get(id);
+      return u ? [{ id, name: u.name }] : [];
+    });
+  }
+  async listNotifications(userId: string) {
+    const out: NotificationRow[] = [];
+    for (const { user_id, ...n } of this.notifications)
+      if (user_id === userId && (await this.boardRole(userId, n.board_id))) out.push(n);
+    return out.slice(-30).reverse();
+  }
+  async markNotificationsRead(userId: string) {
+    for (const n of this.notifications) if (n.user_id === userId) n.read = true;
   }
   refresh = new Map<string, { userId: string; expires: number; revoked: boolean }>();
   async saveRefresh(userId: string, tokenHash: string, expiresAt: Date) {
@@ -329,6 +367,35 @@ export class PgRepo implements Repo {
       [boardId, userId],
     );
     return (r.rowCount ?? 0) > 0;
+  }
+  async listPeople(boardId: string) {
+    const r = await this.pool.query(
+      `SELECT u.id, u.name FROM users u, boards b WHERE b.id = $1 AND (
+         EXISTS (SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.user_id = u.id) OR
+         EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = b.workspace_id AND m.user_id = u.id))
+       ORDER BY u.name LIMIT 100`,
+      [boardId],
+    );
+    return r.rows;
+  }
+  async listNotifications(userId: string) {
+    const r = await this.pool.query(
+      `SELECT n.id, n.board_id, b.title AS board_title, n.kind, n.from_name, n.snippet, n.created_at,
+              n.read_at IS NOT NULL AS read
+       FROM notifications n JOIN boards b ON b.id = n.board_id
+       WHERE n.user_id = $1 AND (
+         EXISTS (SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.user_id = $1) OR
+         EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = b.workspace_id AND m.user_id = $1))
+       ORDER BY n.created_at DESC LIMIT 30`,
+      [userId],
+    );
+    return r.rows;
+  }
+  async markNotificationsRead(userId: string) {
+    await this.pool.query(
+      'UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL',
+      [userId],
+    );
   }
   async saveRefresh(userId: string, tokenHash: string, expiresAt: Date) {
     await this.pool.query(

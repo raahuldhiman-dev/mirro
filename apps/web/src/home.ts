@@ -1,5 +1,6 @@
 import { ApiError, authed, login, logout } from './api.js';
 import { clear, el, icon } from './dom.js';
+import { createNotificationBell } from './notifications.js';
 
 export interface HomeActions {
   openBoard(id: string): void;
@@ -304,6 +305,7 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
           el('span', { class: 'logo', 'aria-hidden': 'true' }),
           el('h1', {}, 'Your boards'),
         ),
+        createNotificationBell(),
         el(
           'span',
           { class: 'user' },

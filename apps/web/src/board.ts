@@ -6,6 +6,8 @@ import { createAiPanel } from './ai.js';
 import { createSharePanel } from './share.js';
 import { createHistoryPanel } from './history.js';
 import { CanvasController, type Tool } from './canvas.js';
+import { createCommentsPanel } from './comments.js';
+import { createNotificationBell } from './notifications.js';
 import { clear, el, icon } from './dom.js';
 import { BoardModel, CommentsModel } from './model.js';
 import { SyncProvider, type Status, type Ticket } from './provider.js';
@@ -239,7 +241,21 @@ export async function openBoard(
   );
   offlineBtn.setAttribute('aria-pressed', 'false');
 
-  const commentsPanel = el('aside', { class: 'comments hidden', 'aria-label': 'Comments' });
+  const commentsUi = createCommentsPanel({
+    boardId,
+    auth,
+    comments,
+    myName,
+    canComment,
+    selection: () => [...(ctl?.selection ?? [])],
+    getObject: (id) => model.get(id),
+    show: (obj) => {
+      ctl.select([obj.id]);
+      ctl.centerOn(obj);
+    },
+    setCounts: (counts) => ctl?.setCommentCounts(counts),
+  });
+  const commentsPanel = commentsUi.panel;
   const commentsBtn = el(
     'button',
     {
@@ -308,6 +324,7 @@ export async function openBoard(
     share?.button,
     history.button,
     commentsBtn,
+    auth.kind === 'user' ? createNotificationBell() : null,
   );
 
   const shell = el(
@@ -334,7 +351,7 @@ export async function openBoard(
     onSelection: (ids) => {
       palette.classList.toggle('hidden', !(canEdit && ids.length > 0));
       ai?.setSelectionCount(ids.length);
-      renderComments();
+      commentsUi.render();
     },
   });
   ctl.setTool('select');
@@ -422,89 +439,9 @@ export async function openBoard(
   awareness.on('change', renderPresence);
   renderPresence();
 
-  // ---- comments ----
-  const list = el('div', { class: 'comment-list' });
-  const input = el('textarea', {
-    class: 'comment-input',
-    placeholder: 'Write a comment…',
-    maxlength: '2000',
-    'aria-label': 'Comment text',
-  });
-  const target = el('div', { class: 'muted' });
-  const post = el(
-    'button',
-    {
-      class: 'btn primary',
-      onclick: () => {
-        const body = input.value.trim();
-        if (!body) return;
-        const sel = [...ctl.selection][0];
-        comments.add(myName, body, sel);
-        input.value = '';
-      },
-    },
-    'Post',
-  );
-  function renderComments() {
-    clear(list);
-    const sel = [...ctl.selection];
-    const counts = new Map<string, number>();
-    const all = comments.list();
-    for (const c of all) if (c.objectId) counts.set(c.objectId, (counts.get(c.objectId) ?? 0) + 1);
-    ctl.setCommentCounts(counts);
-    target.textContent = sel.length
-      ? 'Commenting on the selected object'
-      : 'Commenting on the board';
-    if (!all.length) list.append(el('p', { class: 'muted' }, 'No comments yet.'));
-    for (const c of all) {
-      const obj = c.objectId ? model.get(c.objectId) : undefined;
-      list.append(
-        el(
-          'article',
-          {
-            class: 'comment' + (c.objectId && sel.includes(c.objectId) ? ' on' : ''),
-            onclick: () => {
-              if (obj) {
-                ctl.select([obj.id]);
-                ctl.centerOn(obj);
-              }
-            },
-          },
-          el(
-            'header',
-            {},
-            el('strong', {}, c.author),
-            el(
-              'time',
-              {},
-              new Date(c.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            ),
-          ),
-          el('p', {}, c.body),
-          c.objectId
-            ? el(
-                'small',
-                {},
-                obj
-                  ? `On: ${obj.type}${obj.text ? ' “' + obj.text.slice(0, 24) + '”' : ''}`
-                  : 'On a deleted object',
-              )
-            : null,
-        ),
-      );
-    }
-    list.scrollTop = list.scrollHeight;
-  }
-  commentsPanel.append(
-    el('h2', {}, 'Comments'),
-    list,
-    canComment
-      ? el('div', { class: 'comment-form' }, target, input, post)
-      : el('p', { class: 'muted' }, 'Viewers can read comments but not write them.'),
-  );
-  comments.onChange(renderComments);
-  renderComments();
-  model.onChange(renderComments);
+  commentsUi.render();
+  model.onChange(commentsUi.render);
+  if (new URLSearchParams(location.search).has('comments')) commentsBtn.click();
 
   document.title = 'Board · Mirro';
   canvas.focus();
