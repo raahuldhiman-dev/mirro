@@ -15,6 +15,7 @@ import { createSyncServer } from '../../sync/src/server.js';
 import { ticketAuthenticator } from '../../sync/src/auth.js';
 import { buildApp } from './app.js';
 import { MemoryRepo, PgRepo, type Repo } from './repo.js';
+import { PgNotifier } from '../../sync/src/notify.js';
 
 const RUN = Date.now().toString(36);
 const ANN = `ann${RUN}@example.com`;
@@ -46,6 +47,25 @@ beforeAll(async () => {
     authenticate: ticketAuthenticator(JWT),
     internalSecret: INTERNAL,
     allowedOrigins: [],
+    notifier: pool
+      ? new PgNotifier(pool)
+      : {
+          add: async (n) => {
+            const list = (repo as MemoryRepo).notifications;
+            if (list.some((x) => x.user_id === n.userId && x.id === n.commentId)) return;
+            list.push({
+              id: n.commentId,
+              user_id: n.userId,
+              board_id: n.boardId,
+              board_title: '',
+              kind: n.kind,
+              from_name: n.actor,
+              snippet: n.snippet,
+              created_at: new Date().toISOString(),
+              read: false,
+            });
+          },
+        },
   });
   await new Promise<void>((r) => server.listen(0, r));
   const syncPort = (server.address() as AddressInfo).port;
@@ -826,5 +846,89 @@ describe('sharing a board', () => {
       (await call('DELETE', `${url}?user_id=${members.members[0]!.user_id}`, owner.token)).status,
     ).toBe(200);
     expect((await call('GET', objUrl, guest.token)).status).toBe(403);
+  });
+});
+
+describe('version history and mention notifications, through the real sync server', () => {
+  const json = async (method: string, path: string, token: string, body?: unknown) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+  const register = async (tag: string) => {
+    const res = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      // its own address: earlier tests use up the shared registration limit
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.9.9.9' },
+      body: JSON.stringify({
+        email: `${tag}${RUN}@example.com`,
+        password: 'long-enough-password',
+        name: tag,
+      }),
+    });
+    return (await res.json()) as { access_token: string; user: { id: string } };
+  };
+
+  it('saves and restores a version; viewers cannot; a mention reaches only board members', async () => {
+    const owner = await register('vera');
+    const friend = await register('fred');
+    const stranger = await register('stan');
+    const t = owner.access_token;
+    const ws = await json('POST', '/api/workspaces', t, { name: 'w' });
+    const board = await json('POST', `/api/workspaces/${ws.body.id}/boards`, t, { title: 'b' });
+    const b = `/api/boards/${board.body.id}`;
+    await json('POST', `${b}/members`, t, { email: `fred${RUN}@example.com`, role: 'viewer' });
+
+    const obj = { type: 'sticky', x: 0, y: 0, w: 10, h: 10, text: 'keep' };
+    await json('POST', `${b}/objects`, t, obj);
+    const saved = await json('POST', `${b}/versions`, t, { label: 'one' });
+    expect(saved.status).toBe(201);
+    await json('POST', `${b}/objects`, t, { ...obj, text: 'extra' });
+    const restoreUrl = `${b}/versions/${saved.body.id}/restore`;
+    expect((await json('POST', restoreUrl, friend.access_token, {})).status).toBe(403);
+    expect((await json('POST', restoreUrl, t, {})).status).toBe(200);
+    const after = await json('GET', `${b}/objects`, t);
+    expect(after.body.objects.map((o: { text: string }) => o.text)).toEqual(['keep']);
+    const list = await json('GET', `${b}/versions`, friend.access_token);
+    expect(list.body.versions[0].label).toBe('Before restoring "one"');
+
+    const people = await json('GET', `${b}/people`, t);
+    expect(people.body.people.map((p: { name: string }) => p.name).sort()).toEqual([
+      'fred',
+      'vera',
+    ]);
+
+    const ticket = (await json('POST', `${b}/ws-ticket`, t, {})).body.ticket as string;
+    const doc = new Y.Doc();
+    const sock = new WebSocket(`${wsBase}/ws/${board.body.id}/comments?ticket=${ticket}`);
+    await new Promise<void>((res, rej) => {
+      sock.once('open', () => res());
+      sock.once('error', rej);
+    });
+    doc.on('update', (u: Uint8Array) => {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 0);
+      syncProtocol.writeUpdate(enc, u);
+      sock.send(encoding.toUint8Array(enc));
+    });
+    doc
+      .getArray('comments')
+      .push([{ id: `c${RUN}`, body: 'hi @fred', mentions: [friend.user.id, stranger.user.id] }]);
+    await new Promise((r) => setTimeout(r, 500));
+    sock.close();
+
+    const got = await json('GET', '/api/notifications', friend.access_token);
+    expect(got.body.unread).toBe(1);
+    expect(got.body.notifications[0].kind).toBe('mention');
+    // mentioned but not on the board: hears nothing
+    expect((await json('GET', '/api/notifications', stranger.access_token)).body.unread).toBe(0);
+    await json('POST', '/api/notifications/read', friend.access_token, {});
+    expect((await json('GET', '/api/notifications', friend.access_token)).body.unread).toBe(0);
   });
 });
