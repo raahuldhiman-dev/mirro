@@ -27,7 +27,11 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 | Why Postgres as queue?                                 | `SKIP LOCKED` is enough for this load; one fewer service to run.                                                                                                                                           | `jobs.ts`                                                   |
 | How does an AI edit stay undoable for everyone?        | It is one Yjs transaction tagged by a job id in `aijobs`; every editor's UndoManager records that live update as one step.                                                                                 | `model.ts`, `provider.ts`, `applyBatch`                     |
 | Why does a Worker sit in front of the api?             | One origin: the refresh cookie is first-party (works in private windows) and `/api/eval/*` answers on the app's own link.                                                                                  | `apps/web/worker.js`, `wrangler.jsonc`                      |
-| What would you do with another week?                   | Redis pub/sub for sync scale-out, email invitations, service-worker shell, undo for AI.                                                                                                                    | `ARCHITECTURE.md` §8                                        |
+| What would you do with another week?                   | Redis pub/sub for sync scale-out, email invitations, a service-worker shell, PNG/SVG export.                                                                                                               | `ARCHITECTURE.md` §8                                        |
+| Who creates a notification?                            | The sync service, when a connected person adds a comment; the sender comes from the verified ticket, and only people with board access can receive one.                                                    | `notify.ts`                                                 |
+| How does a share link stop working when revoked?       | The guest token carries the link id, checked on every request, and the board's sockets are closed so everyone is re-authorised.                                                                            | `app.ts` links routes                                       |
+| What makes 2,000 objects fast?                         | Compressed first sync, only on-screen objects drawn, cached sort order and word wrap, no text or shadows when zoomed far out.                                                                              | `server.ts`, `render.ts`                                    |
+| Can the AI critique change my board?                   | No. It only writes to the comments document.                                                                                                                                                               | `applyAiComments`, `runner.ts`                              |
 | How does restore work without breaking the CRDT?       | `apps/sync/src/versions.ts`: the live doc is edited to match the saved state (delete extras, patch the rest, keep ids). It is a normal update, so peers and offline replicas converge, and it is undoable. |
 
 ## 3. Honest weak spots (say them before being asked)
@@ -35,7 +39,7 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 - Single sync instance. Fine for the brief, not for scale.
 - `/internal/*` is on the public sync host, protected only by a secret.
 - scrypt instead of the planned argon2id; vanilla TS instead of React.
-- No pinch-zoom, no offline reload (no service worker). Sharing only works for people who already have an account (no email invitations).
+- No pinch-zoom, no offline reload (no service worker). No email invitations (share links instead). No PNG/SVG/PDF export or templates.
 - The AI fallback engine is simple on purpose (keyword clustering); quality depends on the notes having shared words.
 - I used an AI coding assistant heavily; the README log lists what it did and the bugs the tests caught (PATCH defaults, presence clock, etc.).
 
@@ -46,4 +50,8 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 3. Add 6 stickies, AI > Cluster: frames appear on both screens.
 4. AI > Text to diagram: `(Start) -> Plan -> Build -> (Ship)`.
 5. AI > Summarise.
-6. `npm run smoke -- <api> <sync>`: 18 checks.
+6. AI > Review design on the diagram: comments appear on the weak spots.
+7. Comment with an @mention; the other user's bell lights up; reply and resolve.
+8. History > Save version, change things, Restore: both screens go back.
+9. Share > Create link, open it in a private window, then revoke it.
+10. `npm run smoke -- <api> <sync>`: 18 checks.
