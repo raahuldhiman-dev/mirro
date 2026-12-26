@@ -15,7 +15,15 @@ if (jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 chars
 let store: Store;
 let pool: pg.Pool | undefined;
 if (process.env.DATABASE_URL) {
-  pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+  // Keep connections open: reopening one (TCP + TLS + auth) after a quiet spell added about half a
+  // second to the next request. The error handler drops a connection the server closed on us.
+  pool = new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 10,
+    idleTimeoutMillis: 0,
+    keepAlive: true,
+  });
+  pool.on('error', (e) => console.error('database connection dropped', e.message));
   store = new PgStore(pool);
 } else if (process.env.NODE_ENV === 'production') {
   throw new Error('DATABASE_URL is required in production');
@@ -24,7 +32,8 @@ if (process.env.DATABASE_URL) {
   store = new MemoryStore();
 }
 
-const docs = new DocManager(store);
+// a board stays in memory for 30 minutes after the last person leaves, so reopening it is instant
+const docs = new DocManager(store, { idleMs: 30 * 60_000 });
 docs.startSweeper();
 
 const { server } = createSyncServer({
