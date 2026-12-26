@@ -1,10 +1,15 @@
 {
-  // Cloudflare Workers static-assets deploy for the web app (built by `npm run build:web`).
+  // Cloudflare Workers deploy for the web app (built by `npm run build:web`).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "mirro",
+  "main": "apps/web/worker.js",
   "compatibility_date": "2026-12-01",
+  "vars": { "API_ORIGIN": "https://api-production-0040340f.up.railway.app" },
   "assets": {
     "directory": "./apps/web/dist",
+    "binding": "ASSETS",
+    // these paths go to the Worker (proxied to the api) instead of being matched against files
+    "run_worker_first": ["/api/*", "/healthz"],
     // unknown paths (e.g. /board/<id> on reload) serve index.html so the client router handles them
     "not_found_handling": "single-page-application"
   }

@@ -25,7 +25,8 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 | How is an AI job made safe to retry?                   | The batch is applied in one Yjs transaction and the job id is stored in the doc, so a replay is a no-op.                   | `applyBatch`, `runner.test.ts`                              |
 | What if the LLM is down or hostile?                    | Chain moves on after 429/invalid JSON; the deterministic fallback is always last; ids are intersected with real ids.       | `providers.ts`, `plan.ts`                                   |
 | Why Postgres as queue?                                 | `SKIP LOCKED` is enough for this load; one fewer service to run.                                                           | `jobs.ts`                                                   |
-| What would you do with another week?                   | Redis pub/sub for sync scale-out, sharing UI, service-worker shell, undo for AI.                                           | `ARCHITECTURE.md` §8                                        |
+| Why does a Worker sit in front of the api?             | One origin: the refresh cookie is first-party (works in private windows) and `/api/eval/*` answers on the app's own link.  | `apps/web/worker.js`, `wrangler.jsonc`                      |
+| What would you do with another week?                   | Redis pub/sub for sync scale-out, email invitations, service-worker shell, undo for AI.                                    | `ARCHITECTURE.md` §8                                        |
 
 ## 3. Honest weak spots (say them before being asked)
 

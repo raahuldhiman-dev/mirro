@@ -67,6 +67,16 @@ node scripts/load-hooks.mjs $API 50 5                                       # OK
 
 Then restart the `sync` service in Railway and re-run only the GET from the load script's board (or re-run the script: it creates a fresh board) to confirm the doc survives a restart (D4).
 
+## 3b. Web app (Cloudflare Workers static assets)
+
+`apps/web/worker.js` forwards `/api/*` and `/healthz` to the api (`API_ORIGIN` in `wrangler.jsonc`), so `VITE_API_URL` is empty (same origin). `VITE_SYNC_URL` is baked in at build time from `apps/web/.env.production` (committed, no secrets). If a Railway domain changes, edit those two files. `ALLOWED_ORIGINS` on api and sync must be the web origin.
+
+```bash
+npm run build:web && npx wrangler deploy
+```
+
+Cloudflare Workers Builds also builds and deploys on every push to `main`, reading the same file.
+
 ## 4. Known deployment risks
 
 - `/internal/*` on the sync service is publicly reachable (Railway has no path-blocking proxy). It is protected only by `INTERNAL_SECRET` (constant-time compare, ≥16 chars). Use a long random secret. Fix later by putting a thin proxy in front, or moving internal calls to a separate private-only port.

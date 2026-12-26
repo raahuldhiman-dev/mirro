@@ -125,6 +125,7 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
   const sharedTitle = el('h2', { class: 'section-title hidden' }, 'Shared with you');
   const msg = el('p', { class: 'error', role: 'alert' });
   let wsId = '';
+  let ready: Promise<void> = Promise.resolve(); // first load; wsId is empty until it ends
 
   /** One of your own boards: open it, rename it, or delete it. */
   function boardRow(b: BoardRow) {
@@ -276,6 +277,7 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
         e.preventDefault();
         if (!title.value.trim()) return;
         try {
+          await ready;
           const b = await authed('POST', `/api/workspaces/${wsId}/boards`, {
             title: title.value.trim(),
           });
@@ -327,7 +329,8 @@ export async function showHome(root: HTMLElement, userName: string, a: HomeActio
     ),
   );
   try {
-    await load();
+    ready = load();
+    await ready;
   } catch {
     msg.textContent = 'Could not load boards.';
   }

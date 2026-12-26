@@ -4,6 +4,12 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import pg from 'pg';
 
+try {
+  process.loadEnvFile(); // local dev: read ./.env; variables already set win
+} catch {
+  // no .env file (CI, hosting): use the real environment
+}
+
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'db', 'migrations');
 const url = process.env.DATABASE_URL;
 if (!url) {

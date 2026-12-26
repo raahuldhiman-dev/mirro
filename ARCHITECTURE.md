@@ -36,6 +36,8 @@ Mirro is a realtime collaborative whiteboard with an AI facilitator. This docume
 | `worker` | Claims AI jobs, calls a provider chain, turns the answer into one atomic batch, applies it via sync    | none (Postgres queue) |
 | `shared` | Zod schemas, roles/permissions, JWT, job store used by several services                                | none                  |
 
+In production the browser talks to one origin for HTTP: a small Cloudflare Worker (`apps/web/worker.js`) serves the static app and forwards `/api/*` and `/healthz` to `api`. This keeps the refresh cookie first-party (it works in private windows) and puts the eval hooks on the same link as the app. The WebSocket goes straight to `sync`.
+
 ## 2. The CRDT is the source of truth
 
 All board content lives in Yjs documents. Two docs per board:
@@ -127,4 +129,5 @@ Full threat model: `docs/05-security.md`. In short: strict CORS allow-list, CSP 
 | AI changes cannot be undone with one click                | The undo stack is per user and local-origin only; the AI is a separate actor. Users delete the frames or use Ctrl+Z on their own edits      |
 | `/internal/*` shares the public host of `sync`            | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths |
 | Eval endpoint is public by contract                       | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                 |
+| Requests reach `api` through the Cloudflare proxy         | Its IP rate limits see the proxy, so web visitors can share one bucket (register 10/min, eval sessions 120/min)                             |
 | Not built                                                 | Pinch-zoom, offline app shell (reloading while offline), invitations to people without an account, email verification, MFA                  |
