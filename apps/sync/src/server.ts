@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
@@ -24,6 +24,7 @@ import {
   listObjects,
   patchObject,
 } from './objects.js';
+import { restoreObjects } from './versions.js';
 import type { Authenticator } from './auth.js';
 
 const MSG_SYNC = 0;
@@ -83,6 +84,11 @@ export function createSyncServer(opts: ServerOptions) {
       res.writeHead(200, { 'content-type': 'application/json' });
       return void res.end('{"ok":true}');
     }
+    const verM =
+      /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/versions(?:\/([0-9a-fA-F-]{36}))?$/.exec(
+        url.pathname,
+      );
+    if (verM) return handleVersions(req, res, verM[1]!, verM[2]);
     const applyM = /^\/internal\/boards\/([0-9a-fA-F-]{8,64})\/apply$/.exec(url.pathname);
     const m =
       applyM ??
@@ -110,6 +116,14 @@ export function createSyncServer(opts: ServerOptions) {
       if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
       const parsed = batchBody.safeParse(body);
       if (!parsed.success) return json(400, { error: 'validation', issues: parsed.error.issues });
+      // the board as it was before the AI touched it stays restorable
+      const marks = doc.getMap('aijobs');
+      if (!marks.has(parsed.data.jobId) && doc.getMap('objects').size > 0) {
+        const entry = await opts.docs.get(boardId, 'content');
+        await opts.docs
+          .checkpoint(entry, 'auto', 'Before AI change')
+          .catch((e) => log('version failed', e));
+      }
       try {
         return json(200, applyBatch(doc, parsed.data));
       } catch (e) {
@@ -140,6 +154,42 @@ export function createSyncServer(opts: ServerOptions) {
         : json(404, { error: 'object not found' });
     }
     json(405, { error: 'method not allowed' });
+  }
+
+  /** GET lists, POST {label} saves, POST /:vid restores. The api has already checked the role. */
+  async function handleVersions(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    boardId: string,
+    versionId: string | undefined,
+  ) {
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === 'GET' && !versionId)
+      return json(200, { versions: await opts.docs.versions.list(boardId) });
+    if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+    const entry = await opts.docs.get(boardId, 'content');
+    if (!versionId) {
+      let label = '';
+      try {
+        label = String(
+          (JSON.parse((await readBody(req, 4_000)) || '{}') as { label?: unknown }).label ?? '',
+        );
+      } catch {
+        return json(400, { error: 'invalid json' });
+      }
+      return json(
+        201,
+        await opts.docs.checkpoint(entry, 'manual', label.trim().slice(0, 80) || 'Saved version'),
+      );
+    }
+    const version = await opts.docs.versions.get(boardId, versionId);
+    if (!version) return json(404, { error: 'version not found' });
+    await opts.docs.checkpoint(entry, 'auto', `Before restoring "${version.label}"`.slice(0, 80));
+    restoreObjects(entry.doc, version.state, `restore-${randomUUID()}`);
+    return json(200, { ok: true, objects: entry.doc.getMap('objects').size });
   }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload });
@@ -259,6 +309,7 @@ export function createSyncServer(opts: ServerOptions) {
       awarenessProtocol.removeAwarenessStates(entry.awareness, [...controlled], null);
       entry.conns.delete(ws);
       entry.lastActive = Date.now();
+      if (entry.conns.size === 0) opts.docs.autosave(entry);
     });
     ws.on('error', (e) => log('ws error', e));
 

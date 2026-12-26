@@ -52,6 +52,7 @@ const registerSchema = z.object({
 const loginSchema = z.object({ email: z.string().max(254), password: z.string().max(200) });
 const titleSchema = z.object({ name: z.string().min(1).max(100) });
 const boardSchema = z.object({ title: z.string().min(1).max(200) });
+const versionSchema = z.object({ label: z.string().max(80).optional() });
 const memberSchema = z.object({ email: z.string().email(), role: z.enum(ROLES) });
 
 export function buildApp(opts: AppOptions) {
@@ -63,6 +64,7 @@ export function buildApp(opts: AppOptions) {
   const registerLimiter = new RateLimiter(10, 60_000);
   const evalLimiter = new RateLimiter(120, 60_000); // generous: graders create many sessions
   const aiLimiter = new RateLimiter(5, 60_000); // per actor
+  const versionLimiter = new RateLimiter(20, 60_000); // per actor
   let dummyHash: Promise<string> | undefined;
 
   // --- CORS + security headers (strict allow-list; no wildcard) ---
@@ -424,6 +426,43 @@ export function buildApp(opts: AppOptions) {
       if (!r) return;
       if (!canWriteDoc(r.role, 'content')) return reply.code(403).send({ error: 'forbidden' });
       const s = await sync('DELETE', objPath(req.params.id, req.params.oid));
+      return reply.code(s.status).send(s.body);
+    },
+  );
+
+  // --- version history: anyone on the board may look; only editors save or restore ---
+  const verPath = (board: string, vid?: string) =>
+    `/internal/boards/${board}/versions${vid ? `/${vid}` : ''}`;
+
+  app.get<{ Params: { id: string } }>('/api/boards/:id/versions', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    const s = await sync('GET', verPath(req.params.id));
+    return reply.code(s.status).send(s.body);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/boards/:id/versions', async (req, reply) => {
+    const r = await boardRole(req, reply, req.params.id);
+    if (!r) return;
+    if (!canWriteDoc(r.role, 'content')) return reply.code(403).send({ error: 'forbidden' });
+    const p = versionSchema.safeParse(req.body ?? {});
+    if (!p.success) return reply.code(400).send({ error: 'validation', issues: p.error.issues });
+    if (!versionLimiter.allow(r.actor)) return reply.code(429).send({ error: 'rate limited' });
+    const s = await sync('POST', verPath(req.params.id), p.data);
+    return reply.code(s.status).send(s.body);
+  });
+
+  app.post<{ Params: { id: string; vid: string } }>(
+    '/api/boards/:id/versions/:vid/restore',
+    async (req, reply) => {
+      const r = await boardRole(req, reply, req.params.id);
+      if (!r) return;
+      if (!canWriteDoc(r.role, 'content')) return reply.code(403).send({ error: 'forbidden' });
+      if (!UUID.test(req.params.vid)) return reply.code(404).send({ error: 'version not found' });
+      if (!versionLimiter.allow(r.actor)) return reply.code(429).send({ error: 'rate limited' });
+      const s = await sync('POST', verPath(req.params.id, req.params.vid));
+      if (s.status === 200)
+        await repo.audit(r.actor, 'version.restore', req.params.id, { version: req.params.vid });
       return reply.code(s.status).send(s.body);
     },
   );

@@ -4,6 +4,7 @@ import { Awareness } from 'y-protocols/awareness';
 import { ApiError, SYNC_URL, boardCall, type BoardAuth } from './api.js';
 import { createAiPanel } from './ai.js';
 import { createSharePanel } from './share.js';
+import { createHistoryPanel } from './history.js';
 import { CanvasController, type Tool } from './canvas.js';
 import { clear, el, icon } from './dom.js';
 import { BoardModel, CommentsModel } from './model.js';
@@ -266,10 +267,12 @@ export async function openBoard(
     : null;
 
   const share = role === 'owner' ? createSharePanel(boardId, auth) : null;
-  // The right-hand panels (AI, Share, Comments) all live in the same corner: one at a time.
+  const history = createHistoryPanel(boardId, auth, canEdit);
+  // The right-hand panels (AI, Share, History, Comments) all live in the same corner: one at a time.
   const panels = [
     ai && { button: ai.button, open: () => !ai.panel.classList.contains('hidden') },
     share && { button: share.button, open: () => !share.panel.classList.contains('hidden') },
+    { button: history.button, open: () => !history.panel.classList.contains('hidden') },
     { button: commentsBtn, open: () => !commentsPanel.classList.contains('hidden') },
   ].filter((x): x is { button: HTMLButtonElement; open: () => boolean } => !!x);
   for (const me of panels) {
@@ -302,6 +305,7 @@ export async function openBoard(
     el('button', { class: 'btn', title: 'Fit all content (0)', onclick: () => ctl.fit() }, 'Fit'),
     ai?.button,
     share?.button,
+    history.button,
     commentsBtn,
   );
 
@@ -315,6 +319,7 @@ export async function openBoard(
     commentsPanel,
     ai?.panel,
     share?.panel,
+    history.panel,
   );
   root.append(shell);
 

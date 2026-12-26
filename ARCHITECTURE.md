@@ -114,21 +114,23 @@ all clients see the new frames/shapes through the normal CRDT stream
 
 `users`, `workspaces`, `memberships`, `boards` (`is_eval` flag), `board_members` (per-board role), `doc_updates`, `doc_snapshots`, `ai_jobs`, `refresh_tokens`, `audit_log`. Migrations are forward-only SQL files in `db/migrations`, applied by `scripts/migrate.mjs`. Board content is deliberately **not** relational: it is the Yjs binary in `doc_updates`/`doc_snapshots`.
 
+Version history lives in `board_versions`. Compaction deletes old updates, so each version stores the full content state: one for the first change and then at most every 2 minutes while a board is edited, one when the last editor leaves, one before every AI change and every restore, and any that an editor names. The newest 50 automatic and 50 named versions are kept. A restore does not replace the document: the sync service edits the live objects until they match the version, in one transaction. So it merges with offline edits like any other change, and editors who are online can undo it. Comments are not versioned.
+
 ## 7. Security summary
 
 Full threat model: `docs/05-security.md`. In short: strict CORS allow-list, CSP and security headers on api and web, rate limits on login/register/eval/AI, zod validation on every input, body limit 100 KB, WebSocket frame limit 1 MB, per-connection message rate limit, per-board object cap (5000), malformed Yjs frames drop only that peer (fuzz-tested), refresh-token reuse detection, audit log, no secrets in the repo (gitleaks in CI on full history).
 
 ## 8. Deliberate trade-offs and known limits
 
-| Decision                                                  | Cost                                                                                                                                        |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| One sync instance, in-memory doc, single writer per board | Simple and linearises REST writes; does not scale horizontally. Path: route by board id + Redis pub/sub. Not built.                         |
-| Postgres as the job queue                                 | Fewer moving parts than Redis; fine at this volume                                                                                          |
-| Own canvas renderer and Yjs provider                      | More code than tldraw/y-websocket, but every line is explainable and the ticket flow needs it                                               |
-| scrypt instead of argon2id; vanilla TS instead of React   | Fewer native/runtime dependencies; both documented deviations from the first plan                                                           |
-| Field-level last-writer-wins for geometry                 | Concurrent moves of one object do not merge                                                                                                 |
-| AI undo lives in each open tab                            | Every editor online when the AI result lands can undo it; someone who joins or reloads afterwards cannot (version history is not built)     |
-| `/internal/*` shares the public host of `sync`            | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths |
-| Eval endpoint is public by contract                       | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                 |
-| Requests reach `api` through the Cloudflare proxy         | Its IP rate limits see the proxy, so web visitors can share one bucket (register 10/min, eval sessions 120/min)                             |
-| Not built                                                 | Pinch-zoom, offline app shell (reloading while offline), invitations to people without an account, email verification, MFA                  |
+| Decision                                                  | Cost                                                                                                                                           |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| One sync instance, in-memory doc, single writer per board | Simple and linearises REST writes; does not scale horizontally. Path: route by board id + Redis pub/sub. Not built.                            |
+| Postgres as the job queue                                 | Fewer moving parts than Redis; fine at this volume                                                                                             |
+| Own canvas renderer and Yjs provider                      | More code than tldraw/y-websocket, but every line is explainable and the ticket flow needs it                                                  |
+| scrypt instead of argon2id; vanilla TS instead of React   | Fewer native/runtime dependencies; both documented deviations from the first plan                                                              |
+| Field-level last-writer-wins for geometry                 | Concurrent moves of one object do not merge                                                                                                    |
+| AI undo lives in each open tab                            | Every editor online when the AI result lands can undo it; someone who joins or reloads afterwards cannot (version history restores it instead) |
+| `/internal/*` shares the public host of `sync`            | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths    |
+| Eval endpoint is public by contract                       | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                    |
+| Requests reach `api` through the Cloudflare proxy         | Its IP rate limits see the proxy, so web visitors can share one bucket (register 10/min, eval sessions 120/min)                                |
+| Not built                                                 | Pinch-zoom, offline app shell (reloading while offline), invitations to people without an account, email verification, MFA                     |

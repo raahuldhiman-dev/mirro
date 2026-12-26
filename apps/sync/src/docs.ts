@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
 import type { DocName } from '@mirro/shared';
-import type { Store } from './store.js';
+import type { Store, VersionKind, VersionMeta } from './store.js';
 
 const LOAD_ORIGIN = Symbol('load');
 
@@ -11,6 +11,8 @@ export interface DocManagerOptions {
   /** Evict from memory after this many ms with no connections. */
   idleMs?: number;
   log?: (msg: string, err?: unknown) => void;
+  /** While a board is being edited, keep an automatic version at most this often. */
+  versionEveryMs?: number;
 }
 
 export interface DocEntry {
@@ -24,6 +26,9 @@ export interface DocEntry {
   chain: Promise<void>;
   lastId: number;
   sinceSnapshot: number;
+  /** Changed since the last saved version (content doc only). */
+  unversioned: boolean;
+  lastVersionAt: number;
 }
 
 /**
@@ -39,6 +44,7 @@ export class DocManager {
   private idleMs: number;
   private log: (msg: string, err?: unknown) => void;
   private sweeper?: NodeJS.Timeout;
+  private versionEvery: number;
 
   constructor(
     private store: Store,
@@ -46,7 +52,16 @@ export class DocManager {
   ) {
     this.compactAfter = opts.compactAfterUpdates ?? 200;
     this.idleMs = opts.idleMs ?? 5 * 60_000;
+    this.versionEvery = opts.versionEveryMs ?? 2 * 60_000;
     this.log = opts.log ?? ((m, e) => console.error(m, e ?? ''));
+  }
+
+  /** Read access to saved versions (the store stays private to this class). */
+  get versions() {
+    return {
+      list: (boardId: string) => this.store.listVersions(boardId),
+      get: (boardId: string, id: string) => this.store.getVersion(boardId, id),
+    };
   }
 
   startSweeper(): void {
@@ -89,19 +104,51 @@ export class DocManager {
       chain: Promise.resolve(),
       lastId: loaded.lastId,
       sinceSnapshot: loaded.updates.length,
+      unversioned: false,
+      lastVersionAt: 0,
     };
     // Awareness holds ephemeral cursor state only; never persisted.
     entry.awareness.setLocalState(null);
 
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === LOAD_ORIGIN) return;
+      if (name === 'content') entry.unversioned = true;
       this.enqueue(entry, async () => {
         entry.lastId = await this.store.appendUpdate(boardId, name, update);
         entry.sinceSnapshot++;
         if (entry.sinceSnapshot >= this.compactAfter) await this.compact(entry);
+        if (entry.unversioned && Date.now() - entry.lastVersionAt >= this.versionEvery)
+          await this.saveVersion(entry, 'auto', 'Autosave');
       });
     });
     return entry;
+  }
+
+  private saveVersion(entry: DocEntry, kind: VersionKind, label: string): Promise<VersionMeta> {
+    // read the state now, synchronously: later edits must not leak into this version
+    const v = {
+      kind,
+      label,
+      objects: entry.doc.getMap('objects').size,
+      state: Y.encodeStateAsUpdate(entry.doc),
+    };
+    entry.unversioned = false;
+    entry.lastVersionAt = Date.now();
+    return this.store.addVersion(entry.boardId, v);
+  }
+
+  /** A version of the board as it is right now (named by a person, or taken before a big change). */
+  async checkpoint(entry: DocEntry, kind: VersionKind, label: string): Promise<VersionMeta> {
+    const saved = this.saveVersion(entry, kind, label);
+    this.enqueue(entry, async () => void (await saved));
+    return saved;
+  }
+
+  /** Keep what has not been versioned yet: the last editor left, or the doc is being unloaded. */
+  autosave(entry: DocEntry): void {
+    if (entry.name !== 'content' || !entry.unversioned) return;
+    const saved = this.saveVersion(entry, 'auto', 'Autosave');
+    this.enqueue(entry, async () => void (await saved));
   }
 
   private enqueue(entry: DocEntry, job: () => Promise<void>): void {
@@ -147,6 +194,7 @@ export class DocManager {
   async evictIdle(now = Date.now()): Promise<void> {
     for (const [key, e] of this.entries) {
       if (e.conns.size === 0 && now - e.lastActive > this.idleMs) {
+        this.autosave(e);
         await e.chain;
         if (e.conns.size === 0) {
           this.entries.delete(key);
@@ -159,6 +207,7 @@ export class DocManager {
 
   async shutdown(): Promise<void> {
     if (this.sweeper) clearInterval(this.sweeper);
+    for (const e of this.entries.values()) this.autosave(e);
     await this.flush();
   }
 

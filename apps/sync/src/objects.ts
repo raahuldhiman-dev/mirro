@@ -21,7 +21,7 @@ function objects(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap('objects') as Y.Map<Y.Map<unknown>>;
 }
 
-function setText(obj: Y.Map<unknown>, text: string) {
+export function setText(obj: Y.Map<unknown>, text: string) {
   let t = obj.get('text');
   if (!(t instanceof Y.Text)) {
     t = new Y.Text();

@@ -1074,3 +1074,9 @@ body {
   font-weight: 600;
   background: #fee2e2;
 }
+
+.version-list .member-email {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}

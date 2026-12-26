@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type { DocName } from '@mirro/shared';
 
@@ -10,7 +11,28 @@ export interface LoadedDoc {
   lastId: number;
 }
 
+export type VersionKind = 'auto' | 'manual';
+export interface VersionMeta {
+  id: string;
+  kind: VersionKind;
+  label: string;
+  objects: number;
+  created_at: string;
+}
+export interface NewVersion {
+  kind: VersionKind;
+  label: string;
+  objects: number;
+  state: Uint8Array;
+}
+/** Per board and kind; the oldest go first. */
+export const VERSIONS_KEPT = 50;
+
 export interface Store {
+  addVersion(boardId: string, v: NewVersion): Promise<VersionMeta>;
+  /** Newest first. */
+  listVersions(boardId: string): Promise<VersionMeta[]>;
+  getVersion(boardId: string, id: string): Promise<{ label: string; state: Uint8Array } | null>;
   load(boardId: string, doc: DocName): Promise<LoadedDoc>;
   appendUpdate(boardId: string, doc: DocName, update: Uint8Array): Promise<number>;
   /** Replace history up to `upToId` with one snapshot (atomic). */
@@ -22,6 +44,37 @@ export class MemoryStore implements Store {
   private updates = new Map<string, { id: number; update: Uint8Array }[]>();
   private snaps = new Map<string, { snapshot: Uint8Array; upTo: number }>();
   private k = (b: string, d: DocName) => `${b}:${d}`;
+  private versions = new Map<string, (VersionMeta & { state: Uint8Array })[]>();
+
+  async addVersion(boardId: string, v: NewVersion): Promise<VersionMeta> {
+    const meta = {
+      id: randomUUID(),
+      kind: v.kind,
+      label: v.label,
+      objects: v.objects,
+      created_at: new Date().toISOString(),
+    };
+    const list = [{ ...meta, state: v.state }, ...(this.versions.get(boardId) ?? [])];
+    let n = 0;
+    this.versions.set(
+      boardId,
+      list.filter((x) => x.kind !== v.kind || ++n <= VERSIONS_KEPT),
+    );
+    return meta;
+  }
+  async listVersions(boardId: string): Promise<VersionMeta[]> {
+    return (this.versions.get(boardId) ?? []).map((v) => ({
+      id: v.id,
+      kind: v.kind,
+      label: v.label,
+      objects: v.objects,
+      created_at: v.created_at,
+    }));
+  }
+  async getVersion(boardId: string, id: string) {
+    const v = this.versions.get(boardId)?.find((x) => x.id === id);
+    return v ? { label: v.label, state: v.state } : null;
+  }
 
   async load(boardId: string, doc: DocName): Promise<LoadedDoc> {
     const key = this.k(boardId, doc);
@@ -54,6 +107,40 @@ export class MemoryStore implements Store {
 
 export class PgStore implements Store {
   constructor(private pool: pg.Pool) {}
+
+  async addVersion(boardId: string, v: NewVersion): Promise<VersionMeta> {
+    const r = await this.pool.query(
+      `INSERT INTO board_versions (board_id, kind, label, objects, state) VALUES ($1,$2,$3,$4,$5)
+       RETURNING id, kind, label, objects, created_at`,
+      [boardId, v.kind, v.label, v.objects, Buffer.from(v.state)],
+    );
+    await this.pool.query(
+      `DELETE FROM board_versions WHERE id IN (
+         SELECT id FROM board_versions WHERE board_id=$1 AND kind=$2
+         ORDER BY created_at DESC OFFSET $3)`,
+      [boardId, v.kind, VERSIONS_KEPT],
+    );
+    return r.rows[0] as VersionMeta;
+  }
+
+  async listVersions(boardId: string): Promise<VersionMeta[]> {
+    const r = await this.pool.query(
+      `SELECT id, kind, label, objects, created_at FROM board_versions
+       WHERE board_id=$1 ORDER BY created_at DESC`,
+      [boardId],
+    );
+    return r.rows;
+  }
+
+  async getVersion(boardId: string, id: string) {
+    const r = await this.pool.query(
+      'SELECT label, state FROM board_versions WHERE board_id=$1 AND id=$2',
+      [boardId, id],
+    );
+    return r.rows[0]
+      ? { label: r.rows[0].label as string, state: new Uint8Array(r.rows[0].state) }
+      : null;
+  }
 
   async load(boardId: string, doc: DocName): Promise<LoadedDoc> {
     const s = await this.pool.query(
