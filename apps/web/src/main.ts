@@ -1,10 +1,18 @@
 import './style.css';
-import { joinLink, refreshSession, setUserToken, type BoardAuth } from './api.js';
+import { SYNC_URL, joinLink, refreshSession, setUserToken, type BoardAuth } from './api.js';
 import { openBoard, type BoardHandle } from './board.js';
 import { showHome, showLogin } from './home.js';
 
 const root = document.getElementById('app')!;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+// open the connection to the sync server while the page is still asking for its ticket
+document.head.append(
+  Object.assign(document.createElement('link'), {
+    rel: 'preconnect',
+    href: SYNC_URL.replace(/^ws/, 'http'),
+  }),
+);
 
 let current: BoardHandle | null = null;
 let userName: string | null = sessionGet('mirro:name');

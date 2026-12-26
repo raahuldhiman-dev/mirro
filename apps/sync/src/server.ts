@@ -225,7 +225,18 @@ export function createSyncServer(opts: ServerOptions) {
     return json(200, { ok: true, objects: entry.doc.getMap('objects').size });
   }
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload });
+  // A large board's first sync is mostly repetitive structure: compression shrinks it several
+  // times over. No context takeover keeps per-connection memory flat; maxPayload applies to the
+  // inflated size, so a compression bomb is still refused.
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload,
+    perMessageDeflate: {
+      threshold: 1024,
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+    },
+  });
 
   server.on('upgrade', (req, socket, head) => {
     void (async () => {

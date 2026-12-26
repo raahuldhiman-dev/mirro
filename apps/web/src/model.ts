@@ -96,8 +96,12 @@ export class BoardModel {
     return (this.cache = out);
   }
 
+  private index = new WeakMap<Obj[], Map<string, Obj>>();
   get(id: string): Obj | undefined {
-    return this.objects().find((o) => o.id === id);
+    const all = this.objects();
+    let byId = this.index.get(all);
+    if (!byId) this.index.set(all, (byId = new Map(all.map((o) => [o.id, o]))));
+    return byId.get(id);
   }
 
   create(p: Partial<Obj> & { type: Kind; x: number; y: number }): string {

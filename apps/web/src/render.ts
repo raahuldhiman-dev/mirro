@@ -3,6 +3,8 @@ import {
   drawOrder,
   route,
   wrapText,
+  onScreen,
+  visibleRect,
   type Obj,
   type Pt,
   type Viewport,
@@ -43,6 +45,34 @@ const LINE = 21;
 
 const FILL: Record<string, string> = { rect: '#ffffff', ellipse: '#ffffff', sticky: '#fde68a' };
 
+let detail = { text: true, shadow: true };
+
+/** Sorting 2,000 objects every frame while panning is wasted work: the model hands out the same
+ *  array until something changes. */
+const layouts = new WeakMap<Obj[], { ordered: Obj[]; byId: Map<string, Obj> }>();
+function layout(objects: Obj[]) {
+  let l = layouts.get(objects);
+  if (!l) {
+    const ordered = drawOrder(objects);
+    l = { ordered, byId: new Map(ordered.map((o) => [o.id, o])) };
+    layouts.set(objects, l);
+  }
+  return l;
+}
+
+/** Word wrapping measures every word, so remember it per text and width. */
+const wrapped = new Map<string, string[]>();
+function wrap(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
+  const key = `${Math.round(width)}|${text}`;
+  let lines = wrapped.get(key);
+  if (!lines) {
+    if (wrapped.size > 5000) wrapped.clear();
+    lines = wrapText((t) => ctx.measureText(t).width, text, width);
+    wrapped.set(key, lines);
+  }
+  return lines;
+}
+
 /** Everything is drawn with canvas fillText: user text is never turned into HTML. */
 export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   const { vp, dpr } = s;
@@ -53,10 +83,13 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   grid(ctx, s);
 
   ctx.setTransform(dpr * vp.k, 0, 0, dpr * vp.k, dpr * vp.x, dpr * vp.y);
-  const ordered = drawOrder(s.objects);
-  const byId = new Map(ordered.map((o) => [o.id, o]));
+  const { ordered, byId } = layout(s.objects);
+  const view = visibleRect(vp, s.width, s.height);
+  // zoomed far out, text is a smudge and soft shadows are invisible: both are costly, so skip them
+  detail = { text: vp.k >= 0.3, shadow: vp.k >= 0.6 };
 
   for (const o of ordered) {
+    if (!onScreen(o, byId, view)) continue;
     const sel = s.selection.has(o.id);
     const text = s.editingId === o.id ? '' : o.text; // the editor overlay shows it instead
     if (o.type === 'frame') frame(ctx, o, text, sel);
@@ -88,11 +121,11 @@ function grid(ctx: CanvasRenderingContext2D, s: Scene) {
 }
 
 function drawText(ctx: CanvasRenderingContext2D, o: Obj, text: string, center: boolean, pad = 10) {
-  if (!text) return;
+  if (!text || !detail.text) return;
   ctx.font = FONT;
   ctx.fillStyle = '#1f2937';
   ctx.textBaseline = 'top';
-  const lines = wrapText((t) => ctx.measureText(t).width, text, o.w - pad * 2);
+  const lines = wrap(ctx, text, o.w - pad * 2);
   const maxLines = Math.max(1, Math.floor((o.h - pad * 2) / LINE));
   const shown = lines.slice(0, maxLines);
   const total = shown.length * LINE;
@@ -113,7 +146,7 @@ function shape(ctx: CanvasRenderingContext2D, o: Obj, text: string, sel: boolean
   const fill = o.color ?? FILL[o.type];
   if (o.type === 'sticky') {
     ctx.save();
-    ctx.shadowColor = 'rgba(30,27,75,.22)';
+    ctx.shadowColor = detail.shadow ? 'rgba(30,27,75,.22)' : 'transparent';
     ctx.shadowBlur = 12;
     ctx.shadowOffsetY = 4;
     ctx.fillStyle = fill ?? '#fde68a';

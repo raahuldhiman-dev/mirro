@@ -12,6 +12,8 @@ import {
   wrapText,
   zoomAt,
   type Obj,
+  onScreen,
+  visibleRect,
 } from './geometry.js';
 
 const o = (p: Partial<Obj> & { id: string }): Obj => ({
@@ -113,5 +115,31 @@ describe('frames and text', () => {
     expect(wrapText(m, 'hello big world', 100)).toEqual(['hello big', 'world']);
     expect(wrapText(m, 'abcdefghijklmno', 50).every((l) => l.length <= 5)).toBe(true);
     expect(wrapText(m, 'a\nb', 100)).toEqual(['a', 'b']);
+  });
+});
+
+describe('culling', () => {
+  const obj = (over: Partial<Obj>): Obj => ({
+    id: 'a',
+    type: 'rect',
+    x: 0,
+    y: 0,
+    w: 100,
+    h: 100,
+    text: '',
+    z: 1,
+    ...over,
+  });
+  const view = visibleRect({ x: 0, y: 0, k: 1 }, 800, 600, 0);
+  it('draws what overlaps the screen and skips the rest', () => {
+    expect(onScreen(obj({ x: 790 }), new Map(), view)).toBe(true);
+    expect(onScreen(obj({ x: 900 }), new Map(), view)).toBe(false);
+  });
+  it('keeps a connector that only crosses the screen', () => {
+    const a = obj({ id: 'a', x: -500 });
+    const b = obj({ id: 'b', x: 1500 });
+    const line = obj({ id: 'c', type: 'connector', from: 'a', to: 'b', w: 0, h: 0 });
+    const byId = new Map([a, b, line].map((o) => [o.id, o]));
+    expect(onScreen(line, byId, view)).toBe(true);
   });
 });

@@ -219,3 +219,27 @@ export function wrapText(measure: (s: string) => number, text: string, maxW: num
   }
   return out;
 }
+
+/** The part of the world on screen, grown a little so shadows and badges are not cut off. */
+export function visibleRect(v: Viewport, width: number, height: number, margin = 40) {
+  const a = toWorld(v, -margin, -margin);
+  const b = toWorld(v, width + margin, height + margin);
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+}
+
+/** Can any of this object be on screen? A connector is judged by the line actually drawn. */
+export function onScreen(
+  o: Obj,
+  byId: Map<string, Obj>,
+  r: { x1: number; y1: number; x2: number; y2: number },
+): boolean {
+  let { x, y, w, h } = o;
+  if (o.type === 'connector') {
+    const line = route(o, byId);
+    x = Math.min(line.a.x, line.b.x);
+    y = Math.min(line.a.y, line.b.y);
+    w = Math.abs(line.a.x - line.b.x);
+    h = Math.abs(line.a.y - line.b.y);
+  }
+  return x <= r.x2 && x + w >= r.x1 && y <= r.y2 && y + h >= r.y1;
+}
