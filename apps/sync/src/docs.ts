@@ -1,9 +1,13 @@
 import * as Y from 'yjs';
-import { Awareness } from 'y-protocols/awareness';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
+import type { Bus, Message } from './bus.js';
 import type { DocName } from '@mirro/shared';
 import type { Store, VersionKind, VersionMeta } from './store.js';
 
 const LOAD_ORIGIN = Symbol('load');
+/** A change another instance made. It is shown here, but that instance stores and announces it. */
+const BUS_ORIGIN = Symbol('bus');
+const NONE = new Uint8Array();
 
 export interface DocManagerOptions {
   /** Compact after this many appended updates since the last snapshot. */
@@ -13,6 +17,10 @@ export interface DocManagerOptions {
   log?: (msg: string, err?: unknown) => void;
   /** While a board is being edited, keep an automatic version at most this often. */
   versionEveryMs?: number;
+  /** Set when several instances serve the same boards. */
+  bus?: Bus;
+  /** How often instances compare notes, to recover anything the bus lost. */
+  helloEveryMs?: number;
 }
 
 export interface DocEntry {
@@ -45,6 +53,8 @@ export class DocManager {
   private log: (msg: string, err?: unknown) => void;
   private sweeper?: NodeJS.Timeout;
   private versionEvery: number;
+  private bus?: Bus;
+  private hello?: NodeJS.Timeout;
 
   constructor(
     private store: Store,
@@ -54,6 +64,15 @@ export class DocManager {
     this.idleMs = opts.idleMs ?? 5 * 60_000;
     this.versionEvery = opts.versionEveryMs ?? 2 * 60_000;
     this.log = opts.log ?? ((m, e) => console.error(m, e ?? ''));
+    this.bus = opts.bus;
+    if (!this.bus) return;
+    const helloAll = () => this.entries.forEach((e) => this.sayHello(e));
+    this.bus.subscribe(
+      (m) => void this.receive(m).catch((e) => this.log('bus message', e)),
+      helloAll,
+    );
+    this.hello = setInterval(helloAll, opts.helloEveryMs ?? 30_000);
+    this.hello.unref();
   }
 
   /** Read access to saved versions (the store stays private to this class). */
@@ -78,12 +97,43 @@ export class DocManager {
     }
     let p = this.loading.get(key);
     if (!p) {
-      p = this.load(boardId, name).finally(() => this.loading.delete(key));
+      p = this.load(boardId, name)
+        .then((entry) => {
+          this.entries.set(key, entry);
+          this.sayHello(entry); // another instance may hold edits that are not stored yet
+          return entry;
+        })
+        .finally(() => this.loading.delete(key));
       this.loading.set(key, p);
     }
-    const entry = await p;
-    this.entries.set(key, entry);
-    return entry;
+    return p;
+  }
+
+  private sayHello(e: DocEntry): void {
+    this.bus?.publish({
+      kind: 'hello',
+      boardId: e.boardId,
+      name: e.name,
+      payload: Y.encodeStateVector(e.doc),
+    });
+  }
+
+  private async receive(m: Message): Promise<void> {
+    if (m.kind === 'disconnect') return this.closeSockets(m.boardId);
+    if (m.kind === 'drop') return this.forget(m.boardId);
+    const key = `${m.boardId}:${m.name}`;
+    // boards nobody here has open are read from the store when someone asks
+    const entry = this.entries.get(key) ?? (await this.loading.get(key));
+    if (!entry) return;
+    if (m.kind === 'update') Y.applyUpdate(entry.doc, m.payload, BUS_ORIGIN);
+    else if (m.kind === 'awareness') applyAwarenessUpdate(entry.awareness, m.payload, BUS_ORIGIN);
+    else {
+      const reply = (kind: 'update' | 'awareness', payload: Uint8Array) =>
+        this.bus!.publish({ kind, boardId: m.boardId, name: m.name, payload });
+      reply('update', Y.encodeStateAsUpdate(entry.doc, m.payload));
+      const here = [...entry.awareness.getStates().keys()];
+      if (here.length) reply('awareness', encodeAwarenessUpdate(entry.awareness, here));
+    }
   }
 
   private async load(boardId: string, name: DocName): Promise<DocEntry> {
@@ -110,8 +160,23 @@ export class DocManager {
     // Awareness holds ephemeral cursor state only; never persisted.
     entry.awareness.setLocalState(null);
 
+    entry.awareness.on(
+      'update',
+      (c: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
+        // 'local' and 'timeout' are the library's own housekeeping, which every instance does
+        if (origin === BUS_ORIGIN || origin === 'local' || origin === 'timeout') return;
+        this.bus?.publish({
+          kind: 'awareness',
+          boardId,
+          name,
+          payload: encodeAwarenessUpdate(entry.awareness, c.added.concat(c.updated, c.removed)),
+        });
+      },
+    );
+
     doc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin === LOAD_ORIGIN) return;
+      if (origin === LOAD_ORIGIN || origin === BUS_ORIGIN) return;
+      this.bus?.publish({ kind: 'update', boardId, name, payload: update });
       if (name === 'content') entry.unversioned = true;
       this.enqueue(entry, async () => {
         entry.lastId = await this.store.appendUpdate(boardId, name, update);
@@ -164,6 +229,12 @@ export class DocManager {
    */
   private async compact(entry: DocEntry): Promise<void> {
     const snapshot = Y.encodeStateAsUpdate(entry.doc);
+    if (this.bus) {
+      // another instance may have stored updates this one has not seen yet
+      await this.store.compactShared(entry.boardId, entry.name, snapshot);
+      entry.sinceSnapshot = 0;
+      return;
+    }
     await this.store.saveSnapshot(entry.boardId, entry.name, snapshot, entry.lastId);
     entry.sinceSnapshot = 0;
   }
@@ -175,6 +246,11 @@ export class DocManager {
 
   /** Close every socket on a board. Each client reconnects and is re-authorised from scratch. */
   disconnect(boardId: string): void {
+    this.bus?.publish({ kind: 'disconnect', boardId, name: 'content', payload: NONE });
+    this.closeSockets(boardId);
+  }
+
+  private closeSockets(boardId: string): void {
     for (const name of ['content', 'comments'] as const)
       for (const c of this.entries.get(`${boardId}:${name}`)?.conns ?? [])
         (c as { close?: (code: number, why: string) => void }).close?.(4001, 'access changed');
@@ -185,6 +261,11 @@ export class DocManager {
    * first (the board row still exists at this point), so nothing is persisted for a missing board.
    */
   async drop(boardId: string): Promise<void> {
+    this.bus?.publish({ kind: 'drop', boardId, name: 'content', payload: NONE });
+    await this.forget(boardId);
+  }
+
+  private async forget(boardId: string): Promise<void> {
     for (const name of ['content', 'comments'] as const) {
       const key = `${boardId}:${name}`;
       const e = this.entries.get(key);
@@ -214,8 +295,10 @@ export class DocManager {
 
   async shutdown(): Promise<void> {
     if (this.sweeper) clearInterval(this.sweeper);
+    if (this.hello) clearInterval(this.hello);
     for (const e of this.entries.values()) this.autosave(e);
     await this.flush();
+    await this.bus?.close();
   }
 
   get size(): number {

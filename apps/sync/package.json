@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@mirro/shared": "*",
+    "ioredis": "^6.2.0",
     "lib0": "^0.2.99",
     "pg": "^8.12.0",
     "ws": "^8.18.0",

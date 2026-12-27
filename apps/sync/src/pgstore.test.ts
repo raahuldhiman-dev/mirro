@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
+import * as Y from 'yjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DocManager } from './docs.js';
@@ -53,6 +54,30 @@ d('PgStore (real Postgres)', () => {
     const b = new DocManager(new PgStore(pool));
     const e2 = await b.get(boardId, 'content');
     expect(e2.doc.getMap('objects').toJSON()).toEqual(e.doc.getMap('objects').toJSON());
+  });
+
+  it('shared compaction keeps an update the compacting instance never saw', async () => {
+    const store = new PgStore(pool);
+    const edit = (key: string) => {
+      const doc = new Y.Doc();
+      doc.getMap('objects').set(key, 1);
+      return Y.encodeStateAsUpdate(doc);
+    };
+    await pool.query('DELETE FROM doc_updates WHERE board_id=$1', [boardId]);
+    await pool.query('DELETE FROM doc_snapshots WHERE board_id=$1', [boardId]);
+    await store.appendUpdate(boardId, 'content', edit('seen'));
+    await store.appendUpdate(boardId, 'content', edit('unseen'));
+    await store.compactShared(boardId, 'content', edit('seen'));
+    await store.appendUpdate(boardId, 'content', edit('later'));
+    await store.compactShared(boardId, 'content', edit('seen'));
+    await store.appendUpdate(boardId, 'content', edit('tail'));
+
+    const loaded = await store.load(boardId, 'content');
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, loaded.snapshot!);
+    for (const u of loaded.updates) Y.applyUpdate(doc, u);
+    expect([...doc.getMap('objects').keys()].sort()).toEqual(['later', 'seen', 'tail', 'unseen']);
+    expect(loaded.updates).toHaveLength(1);
   });
 
   it('migration file is the one the schema came from', () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import * as Y from 'yjs';
 import type { DocName } from '@mirro/shared';
 
 /** What a persistence backend must provide. Tests use MemoryStore; production uses PgStore. */
@@ -37,6 +38,11 @@ export interface Store {
   appendUpdate(boardId: string, doc: DocName, update: Uint8Array): Promise<number>;
   /** Replace history up to `upToId` with one snapshot (atomic). */
   saveSnapshot(boardId: string, doc: DocName, snapshot: Uint8Array, upToId: number): Promise<void>;
+  /**
+   * Compaction when several instances write: fold exactly the rows being deleted into the
+   * snapshot, so an update this instance never saw cannot be lost.
+   */
+  compactShared(boardId: string, doc: DocName, state: Uint8Array): Promise<void>;
 }
 
 export class MemoryStore implements Store {
@@ -99,6 +105,14 @@ export class MemoryStore implements Store {
       (this.updates.get(key) ?? []).filter((u) => u.id > upToId),
     );
   }
+  async compactShared(boardId: string, doc: DocName, state: Uint8Array) {
+    const key = this.k(boardId, doc);
+    const old = this.snaps.get(key)?.snapshot;
+    const rows = (this.updates.get(key) ?? []).map((u) => u.update);
+    const snapshot = Y.mergeUpdates([...(old ? [old] : []), ...rows, state]);
+    this.snaps.set(key, { snapshot, upTo: 0 });
+    this.updates.set(key, []);
+  }
   /** Test helper. */
   updateCount(boardId: string, doc: DocName): number {
     return (this.updates.get(this.k(boardId, doc)) ?? []).length;
@@ -143,20 +157,24 @@ export class PgStore implements Store {
   }
 
   async load(boardId: string, doc: DocName): Promise<LoadedDoc> {
-    const s = await this.pool.query(
-      'SELECT snapshot, up_to_update_id FROM doc_snapshots WHERE board_id=$1 AND doc=$2',
+    // One statement sees one moment of the database, so a compaction by another instance cannot
+    // fall between reading the snapshot and reading the updates.
+    const r = await this.pool.query(
+      `WITH s AS (
+         SELECT snapshot, up_to_update_id FROM doc_snapshots WHERE board_id=$1 AND doc=$2)
+       SELECT true AS is_snapshot, up_to_update_id AS id, snapshot AS data FROM s
+       UNION ALL
+       SELECT false, id, update FROM doc_updates
+       WHERE board_id=$1 AND doc=$2 AND id > COALESCE((SELECT up_to_update_id FROM s), 0)
+       ORDER BY is_snapshot DESC, id`,
       [boardId, doc],
     );
-    const upTo = s.rows[0] ? Number(s.rows[0].up_to_update_id) : 0;
-    const u = await this.pool.query(
-      'SELECT id, update FROM doc_updates WHERE board_id=$1 AND doc=$2 AND id > $3 ORDER BY id',
-      [boardId, doc, upTo],
-    );
-    const lastId = u.rows.length ? Number(u.rows[u.rows.length - 1].id) : upTo;
+    const snap = r.rows[0]?.is_snapshot ? r.rows[0] : undefined;
+    const updates = snap ? r.rows.slice(1) : r.rows;
     return {
-      snapshot: s.rows[0] ? new Uint8Array(s.rows[0].snapshot) : null,
-      updates: u.rows.map((r) => new Uint8Array(r.update)),
-      lastId,
+      snapshot: snap ? new Uint8Array(snap.data) : null,
+      updates: updates.map((u) => new Uint8Array(u.data)),
+      lastId: Number((updates[updates.length - 1] ?? snap)?.id ?? 0),
     };
   }
 
@@ -183,6 +201,41 @@ export class PgStore implements Store {
         doc,
         upToId,
       ]);
+      await c.query('COMMIT');
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+
+  async compactShared(boardId: string, doc: DocName, state: Uint8Array) {
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      // one compaction of this document at a time, across instances
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${boardId}:${doc}`]);
+      const old = await c.query('SELECT snapshot FROM doc_snapshots WHERE board_id=$1 AND doc=$2', [
+        boardId,
+        doc,
+      ]);
+      const gone = await c.query(
+        'DELETE FROM doc_updates WHERE board_id=$1 AND doc=$2 RETURNING update',
+        [boardId, doc],
+      );
+      const merged = Y.mergeUpdates([
+        ...old.rows.map((r) => new Uint8Array(r.snapshot)),
+        ...gone.rows.map((r) => new Uint8Array(r.update)),
+        state,
+      ]);
+      // watermark 0: every row still present is replayed on load, whatever its id
+      await c.query(
+        `INSERT INTO doc_snapshots (board_id, doc, snapshot, up_to_update_id) VALUES ($1,$2,$3,0)
+         ON CONFLICT (board_id, doc) DO UPDATE
+         SET snapshot=EXCLUDED.snapshot, up_to_update_id=0, created_at=now()`,
+        [boardId, doc, Buffer.from(merged)],
+      );
       await c.query('COMMIT');
     } catch (e) {
       await c.query('ROLLBACK');

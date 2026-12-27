@@ -4,6 +4,7 @@ import { MemoryStore, PgStore, type Store } from './store.js';
 import { createSyncServer } from './server.js';
 import { ticketAuthenticator } from './auth.js';
 import { PgNotifier } from './notify.js';
+import { RedisBus } from './bus.js';
 
 const internalSecret = process.env.INTERNAL_SECRET ?? '';
 if (internalSecret.length < 16) throw new Error('INTERNAL_SECRET must be at least 16 chars');
@@ -33,7 +34,10 @@ if (process.env.DATABASE_URL) {
 }
 
 // a board stays in memory for 30 minutes after the last person leaves, so reopening it is instant
-const docs = new DocManager(store, { idleMs: 30 * 60_000 });
+// REDIS_URL lets several sync instances serve the same boards
+const bus = process.env.REDIS_URL ? new RedisBus(process.env.REDIS_URL) : undefined;
+if (bus) console.log('sharing boards between instances through Redis');
+const docs = new DocManager(store, { idleMs: 30 * 60_000, bus });
 docs.startSweeper();
 
 const { server } = createSyncServer({
