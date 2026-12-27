@@ -38,6 +38,8 @@ export interface Scene {
   draft: Draft | null;
   commentCounts: Map<string, number>;
   showHandles: boolean;
+  /** Exports: keep text and shadows however small the scale, and leave out the dot grid. */
+  fullDetail?: boolean;
 }
 
 const FONT = '16px system-ui, -apple-system, Segoe UI, sans-serif';
@@ -80,13 +82,13 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene) {
   ctx.clearRect(0, 0, s.width, s.height);
   ctx.fillStyle = '#f7f8fd';
   ctx.fillRect(0, 0, s.width, s.height);
-  grid(ctx, s);
+  if (!s.fullDetail) grid(ctx, s);
 
   ctx.setTransform(dpr * vp.k, 0, 0, dpr * vp.k, dpr * vp.x, dpr * vp.y);
   const { ordered, byId } = layout(s.objects);
   const view = visibleRect(vp, s.width, s.height);
   // zoomed far out, text is a smudge and soft shadows are invisible: both are costly, so skip them
-  detail = { text: vp.k >= 0.3, shadow: vp.k >= 0.6 };
+  detail = { text: s.fullDetail || vp.k >= 0.3, shadow: s.fullDetail || vp.k >= 0.6 };
 
   for (const o of ordered) {
     if (!onScreen(o, byId, view)) continue;

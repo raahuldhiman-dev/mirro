@@ -1131,3 +1131,35 @@ body {
 .notif-list a.unread {
   background: #eff6ff;
 }
+
+/* drop-down menus (templates, export) and short status messages */
+.menu {
+  position: fixed;
+  z-index: 8;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+}
+.menu .btn {
+  text-align: left;
+}
+.toast {
+  position: fixed;
+  z-index: 8;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  padding: 8px 14px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: 8px;
+}
+.menu.hidden,
+.toast.hidden {
+  display: none;
+}

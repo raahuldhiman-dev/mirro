@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import type { Kind, Obj } from './geometry.js';
 import { REMOTE_LIVE } from './provider.js';
+import type { Spec } from './templates.js';
 
 /** Origin tag for edits made by this tab. Undo covers these and AI changes, never a person's. */
 export const LOCAL = Symbol('local');
@@ -130,6 +131,23 @@ export class BoardModel {
       if (p.text) t.insert(0, p.text);
     }, LOCAL);
     return id;
+  }
+
+  /** A whole template in ONE transaction: one network message and one undo step. */
+  insert(specs: Spec[], at: { x: number; y: number }): string[] {
+    const ids: string[] = [];
+    this.doc.transact(() => {
+      for (const { join, x, y, ...rest } of specs)
+        ids.push(
+          this.create({
+            ...rest,
+            x: at.x + x,
+            y: at.y + y,
+            ...(join ? { from: ids[join[0]]!, to: ids[join[1]]! } : {}),
+          }),
+        );
+    }, LOCAL);
+    return ids;
   }
 
   /** Several field updates across several objects in ONE transaction (one network message). */

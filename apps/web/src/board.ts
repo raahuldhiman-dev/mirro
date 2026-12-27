@@ -5,6 +5,7 @@ import { ApiError, SYNC_URL, boardCall, boardState, type BoardAuth } from './api
 import { createAiPanel } from './ai.js';
 import { createSharePanel } from './share.js';
 import { createHistoryPanel } from './history.js';
+import { createToolButtons } from './extras.js';
 import { CanvasController, type Tool } from './canvas.js';
 import { createCommentsPanel } from './comments.js';
 import { createNotificationBell } from './notifications.js';
@@ -322,6 +323,8 @@ export async function openBoard(
     });
   }
 
+  const extras = createToolButtons(model, () => ctl, canEdit);
+
   const bar = el(
     'header',
     { class: 'bar' },
@@ -342,6 +345,7 @@ export async function openBoard(
     ),
     el('button', { class: 'btn', 'aria-label': 'Zoom in', onclick: () => ctl.zoomBy(1.25) }, '+'),
     el('button', { class: 'btn', title: 'Fit all content (0)', onclick: () => ctl.fit() }, 'Fit'),
+    ...extras.buttons,
     ai?.button,
     share?.button,
     history.button,
@@ -361,6 +365,7 @@ export async function openBoard(
     share?.panel,
     history.panel,
   );
+  shell.append(extras.layer);
   root.append(shell);
 
   ctl = new CanvasController({
@@ -485,6 +490,7 @@ export async function openBoard(
   return {
     destroy() {
       ai?.dispose();
+      extras.dispose();
       providers.forEach((p) => p.destroy());
       ctl.destroy();
       awareness.destroy();

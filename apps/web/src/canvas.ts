@@ -188,6 +188,11 @@ export class CanvasController {
     this.invalidate();
   }
 
+  /** World coordinates of the middle of what is on screen. */
+  viewCentre(): Pt {
+    return toWorld(this.vp, this.width / 2, this.height / 2);
+  }
+
   editText(id: string) {
     if (!this.o.canEdit) return;
     const o = this.o.model.get(id);
