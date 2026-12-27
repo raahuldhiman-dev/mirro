@@ -118,6 +118,10 @@ all clients see the new frames/shapes through the normal CRDT stream
 
 **Comments and notifications.** Comments are a `Y.Array` in the comments document: a reply carries its thread's id, and resolved threads are a separate `Y.Map`, so nobody rewrites anyone else's comment. Notifications are not trusted to the browser: the sync service watches the comments document, and when a connected person adds a comment it records one for each person mentioned and for the author replied to, naming the sender from their verified ticket. Only people with access to the board can be notified, a resent comment cannot notify twice, and comments written offline notify when they sync. The web app polls for unread ones every 15 seconds.
 
+**Export and templates.** Both run in the browser. PNG reuses the canvas renderer, SVG is written from the same objects and geometry, PDF wraps a JPEG of the canvas. A template is one Yjs transaction, so it syncs as one message and undoes in one step.
+
+**Several sync instances (`REDIS_URL`).** Instances publish updates, cursors and access changes to one Redis channel. Only the instance that received an edit stores it. Every 30 s they exchange state vectors to recover lost messages. Compaction folds exactly the rows it deletes into the snapshot, under a Postgres advisory lock, so an update another instance has not seen cannot be lost.
+
 ## 6. Data model (Postgres)
 
 `users`, `workspaces`, `memberships`, `boards` (`is_eval` flag), `board_members` (per-board role), `doc_updates`, `doc_snapshots`, `ai_jobs`, `refresh_tokens`, `audit_log`. Migrations are forward-only SQL files in `db/migrations`, applied by `scripts/migrate.mjs`. Board content is deliberately **not** relational: it is the Yjs binary in `doc_updates`/`doc_snapshots`.
@@ -130,15 +134,15 @@ Full threat model: `docs/05-security.md`. In short: strict CORS allow-list, CSP 
 
 ## 8. Deliberate trade-offs and known limits
 
-| Decision                                                  | Cost                                                                                                                                           |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| One sync instance, in-memory doc, single writer per board | Simple and linearises REST writes; does not scale horizontally. Path: route by board id + Redis pub/sub. Not built.                            |
-| Postgres as the job queue                                 | Fewer moving parts than Redis; fine at this volume                                                                                             |
-| Own canvas renderer and Yjs provider                      | More code than tldraw/y-websocket, but every line is explainable and the ticket flow needs it                                                  |
-| scrypt instead of argon2id; vanilla TS instead of React   | Fewer native/runtime dependencies; both documented deviations from the first plan                                                              |
-| Field-level last-writer-wins for geometry                 | Concurrent moves of one object do not merge                                                                                                    |
-| AI undo lives in each open tab                            | Every editor online when the AI result lands can undo it; someone who joins or reloads afterwards cannot (version history restores it instead) |
-| `/internal/*` shares the public host of `sync`            | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths    |
-| Eval endpoint is public by contract                       | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                    |
-| Requests reach `api` through the Cloudflare proxy         | Its IP rate limits see the proxy, so web visitors can share one bucket (register 10/min, eval sessions 120/min)                                |
-| Not built                                                 | Pinch-zoom, offline app shell (reloading while offline), invitations to people without an account, email verification, MFA                     |
+| Decision                                                       | Cost                                                                                                                                                   |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| One live sync instance, in-memory doc, single writer per board | Simple and linearises REST writes. Redis pub/sub for several instances is built (`apps/sync/src/bus.ts`) and tested locally, but the live app runs one |
+| Postgres as the job queue                                      | Fewer moving parts than Redis; fine at this volume                                                                                                     |
+| Own canvas renderer and Yjs provider                           | More code than tldraw/y-websocket, but every line is explainable and the ticket flow needs it                                                          |
+| scrypt instead of argon2id; vanilla TS instead of React        | Fewer native/runtime dependencies; both documented deviations from the first plan                                                                      |
+| Field-level last-writer-wins for geometry                      | Concurrent moves of one object do not merge                                                                                                            |
+| AI undo lives in each open tab                                 | Every editor online when the AI result lands can undo it; someone who joins or reloads afterwards cannot (version history restores it instead)         |
+| `/internal/*` shares the public host of `sync`                 | Protected only by a 256-bit shared secret (401 otherwise); a private network or edge block would be better but the host cannot filter paths            |
+| Eval endpoint is public by contract                            | Rate limited, `EVAL_ENABLED` flag (404 when off), eval boards isolated from real workspaces                                                            |
+| Requests reach `api` through the Cloudflare proxy              | Its IP rate limits see the proxy, so web visitors can share one bucket (register 10/min, eval sessions 120/min)                                        |
+| Not built                                                      | Pinch-zoom, offline app shell (reloading while offline), invitations to people without an account, email verification, MFA                             |

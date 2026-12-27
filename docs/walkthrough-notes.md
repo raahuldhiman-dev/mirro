@@ -27,7 +27,7 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 | Why Postgres as queue?                                 | `SKIP LOCKED` is enough for this load; one fewer service to run.                                                                                                                                           | `jobs.ts`                                                   |
 | How does an AI edit stay undoable for everyone?        | It is one Yjs transaction tagged by a job id in `aijobs`; every editor's UndoManager records that live update as one step.                                                                                 | `model.ts`, `provider.ts`, `applyBatch`                     |
 | Why does a Worker sit in front of the api?             | One origin: the refresh cookie is first-party (works in private windows) and `/api/eval/*` answers on the app's own link.                                                                                  | `apps/web/worker.js`, `wrangler.jsonc`                      |
-| What would you do with another week?                   | Redis pub/sub for sync scale-out, email invitations, a service-worker shell, PNG/SVG export.                                                                                                               | `ARCHITECTURE.md` §8                                        |
+| What would you do with another week?                   | Run two sync instances live, server-checked comment writes, email invitations, a service-worker shell.                                                                                                     | `ARCHITECTURE.md` §8                                        |
 | Who creates a notification?                            | The sync service, when a connected person adds a comment; the sender comes from the verified ticket, and only people with board access can receive one.                                                    | `notify.ts`                                                 |
 | How does a share link stop working when revoked?       | The guest token carries the link id, checked on every request, and the board's sockets are closed so everyone is re-authorised.                                                                            | `app.ts` links routes                                       |
 | What makes 2,000 objects fast?                         | Compressed first sync, only on-screen objects drawn, cached sort order and word wrap, no text or shadows when zoomed far out.                                                                              | `server.ts`, `render.ts`                                    |
@@ -39,7 +39,7 @@ The walkthrough is an AI-led conversation about my own code. These notes are my 
 - Single sync instance. Fine for the brief, not for scale.
 - `/internal/*` is on the public sync host, protected only by a secret.
 - scrypt instead of the planned argon2id; vanilla TS instead of React.
-- No pinch-zoom, no offline reload (no service worker). No email invitations (share links instead). No PNG/SVG/PDF export or templates.
+- No pinch-zoom, no offline reload (no service worker). No email invitations (share links instead). Redis support is built but live runs one instance.
 - The AI fallback engine is simple on purpose (keyword clustering); quality depends on the notes having shared words.
 - I used an AI coding assistant heavily; the README log lists what it did and the bugs the tests caught (PATCH defaults, presence clock, etc.).
 
